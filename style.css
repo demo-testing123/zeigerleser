@@ -1,0 +1,98 @@
+:root {
+  color-scheme: light dark;
+  --tisch: #007c7a; --tisch-tief: #005a59; --zettel: #ffe98a; --tusche: #10201f;
+  --grund: light-dark(#ffffff, #101817); --schrift: light-dark(#10201f, #eef4f3); --leise: light-dark(#4b5f5d, #a3b5b3);
+  --linie: light-dark(#c8d5d3, #2f403e); --flaeche: light-dark(#eef5f4, #1a2625); --fehler: light-dark(#a3140f, #ff9c92);
+}
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+html, body { height: 100% }
+body { margin: 0; background: var(--grund); color: var(--schrift); font: 17px/1.5 "Atkinson Hyperlegible", "Segoe UI", Roboto, sans-serif; overflow-x: clip }
+h1, h2, h3, p { margin: 0 }
+button, select, input { font: inherit; color: inherit }
+button { min-height: 46px; padding: 0 16px; border: 2px solid var(--linie); border-radius: 8px; background: var(--grund); font-weight: 700; cursor: pointer }
+button:hover { border-color: var(--tisch) }
+button:disabled { opacity: .5; cursor: default }
+.haupt { background: var(--zettel); color: var(--tusche); border-color: var(--tusche) }
+:focus-visible { outline: 3px solid var(--zettel); outline-offset: 2px; box-shadow: 0 0 0 2px var(--tusche) }
+.unsichtbar { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.klein { font-size: 15px; color: var(--leise) }
+.klein a { color: inherit }
+.reihe { display: flex; flex-wrap: wrap; gap: 8px }
+
+body > header { display: flex; align-items: center; gap: 10px; background: var(--tisch); color: #fff; padding: calc(10px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)) }
+h1 { font-size: 24px; line-height: 1.1 }
+.marke { width: 26px; height: 26px; flex: none; fill: #fff; stroke: var(--tusche); stroke-width: 1.4; stroke-linejoin: round }
+#lage { margin-left: auto; text-align: right; font-size: 15px; line-height: 1.25 }
+.rund { width: 46px; padding: 0; flex: none; display: grid; place-items: center; background: none; border-color: #ffffff80 }
+.rund:hover { border-color: #fff }
+.rund svg { width: 24px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round }
+
+#buehne { background: var(--tisch); color: #fff; padding: 0 max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)) }
+#rahmen { position: relative; margin: 0 auto; aspect-ratio: var(--form, 16 / 9); max-width: calc(52vh * var(--formzahl, 1.778)); background: #062b2a; border-radius: 10px; overflow: hidden }
+#rahmen > video, #rahmen > canvas { position: absolute; inset: 0; width: 100%; height: 100% }
+#rahmen > video { object-fit: fill }
+#oben { touch-action: manipulation }
+#rahmen.ecken #oben { touch-action: none; cursor: grab }
+#meldung { position: absolute; left: 10px; right: 10px; bottom: 10px; width: fit-content; max-width: calc(100% - 20px); margin: 0 auto; padding: 6px 12px; background: var(--zettel); color: var(--tusche); border: 1.5px solid var(--tusche); border-radius: 4px; font-size: 16px; line-height: 1.35; pointer-events: none }
+#leiste, #eckleiste { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; padding-top: 12px }
+#eckleiste p { flex-basis: 100%; text-align: center }
+#leiste button:not(.haupt), #eckleiste button:not(.haupt) { background: var(--tisch-tief); color: #fff; border-color: #ffffff59 }
+#leiste button:not(.haupt):hover, #eckleiste button:not(.haupt):hover { border-color: #fff }
+#bereich { display: flex; margin: 0; padding: 0; border: 2px solid #ffffff59; border-radius: 8px; overflow: hidden }
+#bereich label { cursor: pointer; position: relative }
+#bereich input { position: absolute; opacity: 0 }
+#bereich span { display: grid; place-items: center; min-height: 42px; padding: 0 13px; font-weight: 700; background: var(--tisch-tief) }
+#bereich input:checked + span { background: #fff; color: var(--tusche) }
+#bereich input:focus-visible + span { outline: 3px solid var(--zettel); outline-offset: -3px }
+#lupenfeld { display: none }
+#lupe { display: block; width: 100%; max-width: 720px; margin: 0 auto; border-radius: 10px; background: #062b2a }
+
+[data-rolle=start] #leiste, [data-rolle=anzeige] #rahmen, [data-rolle=anzeige] #b-ecken, [data-rolle=anzeige] #b-koppeln { display: none }
+[data-rolle=anzeige] #lupenfeld { display: block }
+[data-rolle=anzeige] .nurkamera { display: none }
+
+#seite { padding: 20px max(16px, env(safe-area-inset-right, 0px)) calc(28px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); max-width: 820px; margin: 0 auto }
+#anfang { display: grid; gap: 12px }
+h2 { font-size: 26px; line-height: 1.15 }
+.wahl { display: grid; gap: 3px; text-align: left; padding: 14px 16px; background: var(--flaeche); font-weight: 400 }
+.wahl b { font-size: 19px; line-height: 1.25 }
+.wahl span { color: var(--leise); font-size: 16px; line-height: 1.4 }
+#b-kamera { background: var(--zettel); color: var(--tusche); border-color: var(--tusche) }
+#b-kamera span { color: #3c4a3a }
+#leer { padding: 18px 0; color: var(--leise); text-align: center }
+#liste { display: grid; gap: 22px }
+article { display: grid; gap: 12px; padding-bottom: 22px; border-bottom: 2px solid var(--linie) }
+article header { display: flex; gap: 12px; font-size: 15px; color: var(--leise) }
+.antwort { font-size: 21px; line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere }
+.hinweis { color: var(--fehler) }
+.gelesen { display: grid; grid-template-columns: 120px 1fr; gap: 12px; align-items: start; padding: 10px; background: var(--zettel); color: var(--tusche); border: 1.5px solid var(--tusche); border-radius: 4px }
+.gelesen .text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 16px; line-height: 1.4; max-height: 14em; overflow-y: auto }
+.bild { padding: 0; min-height: 44px; border: 1px solid var(--tusche); border-radius: 3px; overflow: hidden; background: #fff }
+.bild img { display: block; width: 100% }
+.eigene { display: flex; gap: 8px }
+.eigene input { flex: 1 }
+input[type=text], input[type=password], select { width: 100%; min-height: 46px; padding: 0 12px; border: 2px solid var(--linie); border-radius: 8px; background: var(--grund) }
+
+dialog { width: min(560px, calc(100% - 24px)); max-height: calc(100% - 24px); border: 0; border-radius: 12px; padding: 20px; background: var(--grund); color: var(--schrift) }
+dialog::backdrop { background: #00302fcc }
+dialog form { display: grid; gap: 10px }
+dialog h3 { font-size: 20px; margin-top: 10px }
+.nurkamera { display: grid; gap: 10px }
+.haken { display: flex; gap: 10px; align-items: center; min-height: 44px }
+.haken input { width: 22px; height: 22px; accent-color: var(--tisch) }
+input[type=range] { width: 100%; min-height: 40px; accent-color: var(--tisch) }
+#qr svg { display: block; width: min(300px, 100%); margin: 0 auto }
+#grossbild { width: 100% }
+#koppelstand { font-weight: 700 }
+
+@media (min-width: 900px) {
+  main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(340px, 2fr); height: calc(100% - 66px) }
+  #buehne { padding-bottom: 24px; overflow-y: auto }
+  #rahmen { max-width: calc(74vh * var(--formzahl, 1.778)) }
+  #seite { width: 100%; overflow-y: auto }
+}
+@media (prefers-reduced-motion: no-preference) {
+  article { animation: herein .25s ease-out }
+  @keyframes herein { from { opacity: 0; transform: translateY(-8px) } }
+}

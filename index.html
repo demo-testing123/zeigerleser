@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zeigerleser</title>
+<meta name="description" content="Liest mit der Kamera, worauf der Mauszeiger auf einem anderen Bildschirm steht, und fragt auf Wunsch Claude.">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https://api.anthropic.com https://cdn.jsdelivr.net https://0.peerjs.com wss://0.peerjs.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; form-action 'none'; base-uri 'none'">
+<meta name="theme-color" content="#007c7a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="bilder/zeichen.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="bilder/zeichen.svg">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/atkinson-hyperlegible@5.3.1/latin-400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/atkinson-hyperlegible@5.3.1/latin-700.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-rolle="start">
+<header>
+  <svg class="marke" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2v18l5.2-4.6 3.6 6.6 3-1.6-3.5-6.4H20z"/></svg>
+  <h1>Zeigerleser</h1>
+  <p id="lage" role="status">Vorführung</p>
+  <button id="b-einst" class="rund" aria-label="Einstellungen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+</header>
+
+<main>
+  <section id="buehne" aria-label="Kamerabild">
+    <div id="rahmen">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="probe" width="1920" height="1080"></canvas>
+      <canvas id="oben"></canvas>
+      <p id="meldung" hidden></p>
+    </div>
+    <div id="lupenfeld"><canvas id="lupe" width="640" height="300"></canvas></div>
+    <div id="leiste">
+      <button id="b-lesen" class="haupt">Jetzt lesen</button>
+      <fieldset id="bereich"><legend class="unsichtbar">Was wird gelesen?</legend>
+        <label><input type="radio" name="bereich" id="ber-zeile" value="zeile"><span>Zeile</span></label>
+        <label><input type="radio" name="bereich" id="ber-absatz" value="absatz" checked><span>Absatz</span></label>
+        <label><input type="radio" name="bereich" id="ber-alles" value="alles"><span>Alles</span></label>
+      </fieldset>
+      <button id="b-ecken">Ecken</button>
+      <button id="b-koppeln">Handy koppeln</button>
+      <button id="b-ende">Beenden</button>
+    </div>
+    <div id="eckleiste" hidden>
+      <p>Zieh die vier Punkte auf die Ecken des gefilmten Bildschirms.</p>
+      <button id="b-finden">Automatisch finden</button>
+      <button id="b-voll">Ganzes Bild</button>
+      <button id="b-eckfertig" class="haupt">Fertig</button>
+    </div>
+  </section>
+
+  <section id="seite">
+    <div id="anfang">
+      <h2>Was macht dieses Gerät?</h2>
+      <button id="b-kamera" class="wahl"><b>Es filmt den anderen Bildschirm</b><span>Stell es ruhig davor. Text und Antworten erscheinen hier oder auf einem gekoppelten Handy.</span></button>
+      <button id="b-anzeige" class="wahl"><b>Es zeigt die Antworten</b><span>Scanne dazu den QR-Code vom filmenden Gerät mit der normalen Kamera-App.</span></button>
+      <button id="b-probe" class="wahl"><b>Probelauf ohne Kamera</b><span>Liest den nachgestellten Monitor aus der Vorführung.</span></button>
+    </div>
+    <div id="leer" hidden><p></p></div>
+    <div id="liste" aria-live="polite"></div>
+  </section>
+</main>
+
+<dialog id="d-einst" aria-labelledby="t-einst">
+  <form method="dialog">
+    <h2 id="t-einst">Einstellungen</h2>
+    <h3>Claude</h3>
+    <label for="schluessel">API-Schlüssel</label>
+    <input id="schluessel" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+    <p class="klein">Anlegen in der <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>. Das läuft getrennt vom claude.ai-Abo und wird nach Verbrauch abgerechnet. Setz dort am besten ein Ausgabenlimit. Der Schlüssel bleibt in diesem Browser und geht nur an Anthropic.</p>
+    <label class="haken"><input id="merken" type="checkbox"><span>Auf diesem Gerät merken</span></label>
+    <label for="modell">Modell</label>
+    <select id="modell"></select>
+    <label for="auto">Von selbst fragen</label>
+    <select id="auto">
+      <option value="frage">Wenn eine Frage oder Aufgabe dasteht</option>
+      <option value="immer">Bei jedem gelesenen Ausschnitt</option>
+      <option value="nie">Nie, nur wenn ich tippe</option>
+    </select>
+    <p class="klein" id="kosten"></p>
+
+    <div class="nurkamera">
+      <h3>Mauszeiger</h3>
+      <label for="suche">So wird er gefunden</label>
+      <select id="suche">
+        <option value="bewegung">An der Bewegung</option>
+        <option value="farbe">An der Farbe</option>
+      </select>
+      <p class="klein">Verliert die App den Zeiger, stell am gefilmten Rechner einen großen, knallbunten Zeiger ein. Windows: Einstellungen, Suche „Mauszeiger“. Wähl dann hier „An der Farbe“ und tipp im Kamerabild auf den Zeiger.</p>
+      <label for="weile">Liest, wenn der Zeiger so lange ruht: <output id="weile-wert"></output></label>
+      <input id="weile" type="range" min="0.4" max="3" step="0.2">
+      <label for="kamerawahl">Kamera</label>
+      <select id="kamerawahl"><option value="">Rückkamera oder Standard</option></select>
+    </div>
+    <button class="haupt" id="b-einstzu">Fertig</button>
+  </form>
+</dialog>
+
+<dialog id="d-koppeln" aria-labelledby="t-koppeln">
+  <form method="dialog">
+    <h2 id="t-koppeln">Handy koppeln</h2>
+    <div id="qr"></div>
+    <p>Scanne den Code mit der Kamera-App des Handys. Texte, Ausschnitte und Antworten erscheinen dann dort. Den Claude-Schlüssel trägst du auf dem Handy ein.</p>
+    <p class="klein">Die Daten gehen verschlüsselt von Gerät zu Gerät. Ein Vermittlungsdienst (PeerJS) stellt den Kontakt her und leitet verschlüsselt weiter, falls das Netz keine direkte Verbindung zulässt. Wer den Code hat, kann mitlesen.</p>
+    <p id="koppelstand" role="status"></p>
+    <div class="reihe"><button type="button" id="b-link">Link kopieren</button><button class="haupt">Fertig</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-bild" aria-label="Ausschnitt groß"><form method="dialog"><img id="grossbild" alt="Gelesener Ausschnitt"><button class="haupt">Schließen</button></form></dialog>
+
+<template id="karte">
+  <article>
+    <header><time></time><span class="guete"></span></header>
+    <p class="antwort" hidden></p>
+    <p class="hinweis" hidden></p>
+    <div class="gelesen"><button class="bild" aria-label="Ausschnitt vergrößern"><img alt=""></button><p class="text"></p></div>
+    <div class="reihe"><button class="fragen">Claude fragen</button><button class="teilen">An Claude-App teilen</button><button class="kopie">Kopieren</button></div>
+    <form class="eigene"><input type="text" aria-label="Eigene Frage zum Ausschnitt" placeholder="Eigene Frage dazu"><button>Senden</button></form>
+  </article>
+</template>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

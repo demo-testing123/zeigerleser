@@ -1,0 +1,169 @@
+<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Zeigerleser Prüfseite</title>
+<style>body{font:15px/1.5 system-ui;margin:24px;max-width:900px}.ok{color:#0a6b2f}.nein{color:#b3001b;font-weight:700}pre{white-space:pre-wrap}</style>
+<h1>Prüfseite</h1><p id="summe">läuft …</p><pre id="liste"></pre>
+<script type="module">
+import * as B from './js/bild.js';
+import { BewegungsFinder, FarbFinder, farbeTaugt } from './js/zeiger.js';
+import { enthaeltFrage, aehnlich, saeubere } from './js/lesen.js';
+import { frage } from './js/claude.js';
+import { Szene, SEITEN, zeichneSeite, zeichneZeiger } from './js/szene.js';
+
+const erg = [];
+const pruefe = (name, gut, mehr = '') => {
+  erg.push(gut);
+  const z = document.createElement('div'); z.className = gut ? 'ok' : 'nein'; z.textContent = `${gut ? 'ok  ' : 'NEIN'} ${name} ${mehr}`;
+  document.getElementById('liste').append(z);
+};
+const pause = () => new Promise(r => setTimeout(r));
+let saat = 7; const wuerfel = () => (saat = (saat * 16807) % 2147483647) / 2147483647;
+
+// --- Geometrie
+{
+  const e = [{ x: .1, y: .12 }, { x: .9, y: .05 }, { x: .95, y: .9 }, { x: .05, y: .8 }], m = B.matrix(e), u = B.umkehr(m);
+  let f = 0;
+  [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([a, b], i) => { const p = B.punkt(m, a, b); f = Math.max(f, Math.hypot(p.x - e[i].x, p.y - e[i].y)); });
+  const p = B.punkt(m, .3, .7), q = B.punkt(u, p.x, p.y);
+  pruefe('Entzerrung trifft die Ecken und ist umkehrbar', f < 1e-9 && Math.hypot(q.x - .3, q.y - .7) < 1e-9);
+}
+const szene = new Szene();
+{
+  szene.zeichne(); const g = B.findeBildschirm(szene.bild, 1920, 1080);
+  const f = g ? Math.max(...g.map((p, i) => Math.hypot(p.x - szene.ecken[i].x, p.y - szene.ecken[i].y))) : 1;
+  pruefe('Bildschirm wird von selbst gefunden', f < .012, `größte Abweichung ${(f * 100).toFixed(2)} % der Bildbreite`);
+  szene.zeichne({ dunkel: true });
+  const d = B.findeBildschirm(szene.bild, 1920, 1080);
+  pruefe('Dunkler Bildschirm: lieber nichts melden als falsche Ecken', !d || Math.max(...d.map((p, i) => Math.hypot(p.x - szene.ecken[i].x, p.y - szene.ecken[i].y))) < .03, d ? 'gefunden' : 'nicht gefunden');
+}
+
+{
+  szene.seite = 0; szene.zeichne();
+  const a = new B.Arbeitsbild().hole(szene.bild, 1920, 1080, szene.ecken);
+  const r = B.anLuecken(a, { u0: .165, v0: .56, u1: .785, v1: 1 });
+  pruefe('Ausschnitt schneidet keine Zeile an', r.u0 < 110 / 1600 && r.u1 > .6 && ![[448, 483], [498, 533]].some(([o, u]) => r.v0 * 900 > o && r.v0 * 900 < u), `links ${(r.u0 * 1600).toFixed(0)}, oben ${(r.v0 * 900).toFixed(0)}`);
+}
+
+// --- Zeigerverfolgung auf künstlichen Bildern
+const W = 640, H = 360;
+function lauf({ bilder = 60, weg, vor = () => {}, rauschen = 3, wackeln = 0, zeigerfarbe, groesse = 1, seite = () => 0, finder, licht = () => 0, takt = 70, dunkel = false }) {
+  const c = B.leinwand(1600, 900), x = B.stift(c), k = B.leinwand(W, H), kx = B.stift(k);
+  const g = new Uint8Array(W * H), rgb = new Uint8Array(W * H * 3); finder ??= new BewegungsFinder(W, H);
+  const aus = []; let dauer = 0;
+  for (let i = 0; i < bilder; i++) {
+    zeichneSeite(x, SEITEN[seite(i)], dunkel); vor(x, i);
+    const p = weg(i); if (p) zeichneZeiger(x, p[0], p[1], groesse, zeigerfarbe);
+    const wx = wackeln ? (wuerfel() - .5) * 2 * wackeln : 0, wy = wackeln ? (wuerfel() - .5) * 2 * wackeln : 0;
+    kx.fillStyle = '#222'; kx.fillRect(0, 0, W, H); kx.imageSmoothingQuality = 'high';
+    kx.drawImage(c, wx, wy, W, H);
+    const d = kx.getImageData(0, 0, W, H).data, l = licht(i);
+    for (let j = 0; j < g.length; j++) {
+      const r = (wuerfel() - .5) * 2 * rauschen + l;
+      for (let q = 0; q < 3; q++) rgb[j * 3 + q] = Math.max(0, Math.min(255, d[j * 4 + q] + r));
+      g[j] = (rgb[j * 3] * 77 + rgb[j * 3 + 1] * 150 + rgb[j * 3 + 2] * 29) >> 8;
+    }
+    const t0 = performance.now(), e = finder.schritt(g, i * takt, rgb); dauer += performance.now() - t0;
+    aus.push({ ...e, soll: p && [(p[0] + 5 * groesse) / 1600, (p[1] + 9 * groesse) / 900] });
+  }
+  return { aus, ms: dauer / bilder };
+}
+const fehler = e => e.x == null ? 1 : Math.hypot(e.x - e.soll[0], (e.y - e.soll[1]) * 9 / 16);
+const gleite = (a, b, von, bis) => i => { const f = Math.max(0, Math.min(1, (i - von) / (bis - von))); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; };
+const proz = f => `${(f * 100).toFixed(1)} % daneben`;
+
+{
+  const r = lauf({ weg: gleite([300, 800], [900, 260], 10, 40) }), e = r.aus.at(-1);
+  pruefe('Normal großer Zeiger: Endstelle stimmt, Zustand „ruht“', fehler(e) < .015 && e.zustand === 'ruht', proz(fehler(e)));
+  const spaet = r.aus.findIndex((a, i) => i >= 10 && a.x != null && fehler(a) < .04);
+  pruefe('… wird nach wenigen Bildern erfasst', spaet - 10 <= 6, `${spaet - 10} Bilder`);
+  pruefe('… Rechenzeit je Bild', r.ms < 40, `${r.ms.toFixed(1)} ms`);
+}
+await pause();
+{
+  const w1 = gleite([300, 800], [900, 260], 10, 30), w2 = gleite([900, 260], [400, 560], 80, 95);
+  const r = lauf({ bilder: 120, weg: i => i < 80 ? w1(i) : w2(i) }), e = r.aus.at(-1);
+  pruefe('Nach langer Pause weiter: springt nicht an die alte Stelle zurück', fehler(e) < .015, proz(fehler(e)));
+  pruefe('… bleibt während der Pause stehen', fehler(r.aus[78]) < .015, proz(fehler(r.aus[78])));
+}
+await pause();
+{
+  const r = lauf({ bilder: 110, weg: i => gleite([300, 800], [1100, 300], 8, 25)(i), vor: (x, i) => {
+    if (i > 40) { x.fillStyle = '#222'; x.font = '30px sans-serif'; x.fillText('Hier tippt gerade jemand einen Satz'.slice(0, Math.floor((i - 40) / 2)), 200, 850); }
+  } }), e = r.aus.at(-1);
+  pruefe('Getippter Text lenkt nicht ab', fehler(e) < .02, proz(fehler(e)));
+}
+await pause();
+{
+  const r = lauf({ bilder: 110, weg: gleite([300, 800], [1100, 300], 8, 25), vor: (x, i) => {
+    if (i > 30 && Math.floor(i / 7) % 2) { x.fillStyle = '#000'; x.fillRect(640, 560, 3, 36); }
+  } }), e = r.aus.at(-1);
+  pruefe('Blinkende Schreibmarke lenkt nicht ab', fehler(e) < .02, proz(fehler(e)));
+}
+await pause();
+{
+  const r = lauf({ bilder: 70, weg: gleite([300, 800], [900, 260], 12, 40), wackeln: 4 }), e = r.aus.at(-1);
+  pruefe('Wackelnde Hand (±4 Pixel)', fehler(e) < .03, proz(fehler(e)));
+}
+await pause();
+{
+  const r = lauf({ bilder: 90, weg: gleite([300, 800], [900, 260], 10, 30), seite: i => i < 50 ? 0 : 1 });
+  pruefe('Seitenwechsel wird erkannt und gemeldet', r.aus.some((a, i) => i >= 50 && a.stabil), `nach ${r.aus.findIndex(a => a.stabil) - 50} Bildern`);
+  pruefe('… Zeigerstelle bleibt erhalten', fehler(r.aus.at(-1)) < .02, proz(fehler(r.aus.at(-1))));
+}
+await pause();
+{
+  const r = lauf({ bilder: 60, weg: gleite([300, 800], [900, 260], 10, 35), licht: i => i > 45 ? 25 : 0 });
+  pruefe('Belichtungssprung der Kamera stört nicht', fehler(r.aus.at(-1)) < .02, proz(fehler(r.aus.at(-1))));
+}
+await pause();
+{
+  const r = lauf({ weg: gleite([300, 800], [900, 260], 10, 40), dunkel: true });
+  pruefe('Dunkle Seite', fehler(r.aus.at(-1)) < .02, proz(fehler(r.aus.at(-1))));
+}
+await pause();
+{
+  const r = lauf({ bilder: 40, weg: () => [700, 400] });
+  pruefe('Zeiger nie bewegt: „sucht“ statt geraten', r.aus.at(-1).zustand === 'sucht');
+}
+{
+  const magenta = [255, 0, 200];
+  const r = lauf({ bilder: 40, weg: gleite([300, 800], [900, 260], 5, 30), zeigerfarbe: 'rgb(255,0,200)', groesse: 2, finder: new FarbFinder(W, H, magenta), wackeln: 6 });
+  pruefe('Farbiger Zeiger, stark wackelnd', fehler(r.aus.at(-1)) < .03, proz(fehler(r.aus.at(-1))));
+  pruefe('Grau taugt nicht als Zeigerfarbe, Magenta schon', !farbeTaugt([200, 200, 205]) && farbeTaugt(magenta));
+}
+
+// --- Text
+pruefe('Fragen werden erkannt', ['Welcher Planet ist der Sonne am nächsten?', '3. Berechne den Flächeninhalt', 'Frage 4: Nenne zwei Beispiele', 'What is the capital of France?'].every(enthaeltFrage));
+pruefe('Normaler Text ist keine Frage', ['Das Wetter wird morgen schön.', 'Willkommen auf der Startseite', 'Wasser kocht bei 100 Grad.'].every(t => !enthaeltFrage(t)));
+pruefe('Gleicher Text trotz Lesefehler', aehnlich('Wie viele Beine hat eine Spinne a) sechs b) acht', 'Wie viele Beine hat eine Spinnc a) sechs b) acht') > .7 && aehnlich('Wie viele Beine', 'Aus welchen Teilchen') < .2);
+pruefe('Krümel werden entfernt', saeubere(' |  \nHallo   Welt\n~ .\n') === 'Hallo Welt');
+
+// --- Claude-Anfrage gegen einen nachgebauten Dienst (kein echter Schlüssel, kein echter Aufruf)
+const sse = (modell, stop = 'end_turn') => [
+  ['message_start', { type: 'message_start', message: { id: 'm1', type: 'message', role: 'assistant', model: modell, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1500, output_tokens: 1 } } }],
+  ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'b) ' } }],
+  ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Merkur' } }],
+  ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+  ['message_delta', { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 100 } }],
+  ['message_stop', { type: 'message_stop' }],
+].map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
+try {
+  const rufe = [];
+  const abruf = async (url, o) => { rufe.push({ url: String(url), kopf: new Headers(o.headers), leib: JSON.parse(o.body) }); return new Response(sse(rufe.at(-1).leib.model), { headers: { 'content-type': 'text/event-stream' } }); };
+  const lesung = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet?', x: .5, y: .4 }, zwischen = [];
+  const a = await frage({ schluessel: 'platzhalter', modell: 'claude-opus-5-5', lesung, beiText: t => zwischen.push(t), abruf });
+  const r = rufe[0];
+  pruefe('Claude: Antwort kommt stückweise an', a.text === 'b) Merkur' && zwischen[0] === 'b) ' && zwischen.length === 2);
+  pruefe('Claude: Bild vor Text, niedriger Aufwand, Ausweichmodell', r.url.startsWith('https://api.anthropic.com/v1/messages') && r.leib.messages[0].content.map(c => c.type).join() === 'image,text' && r.leib.output_config.effort === 'low' && r.leib.fallbacks === 'default' && r.kopf.get('anthropic-beta')?.includes('server-side-fallback'));
+  pruefe('Claude: Kosten werden geschätzt', Math.abs(a.dollar - .008) < 1e-9, `${a.dollar} $`);
+  await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung, eigene: 'Und warum?', abruf });
+  const z = rufe[1].leib;
+  pruefe('Claude: Rückfrage hängt am Gespräch, Bild nur einmal', z.messages.length === 3 && z.messages[2].content[0].text === 'Und warum?' && JSON.stringify(z.messages[0]) === JSON.stringify(r.leib.messages[0]) && !('fallbacks' in z));
+  const falsch = await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => new Response('{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}', { status: 401, headers: { 'content-type': 'application/json' } }) }).catch(e => e.message);
+  pruefe('Claude: falscher Schlüssel wird verständlich gemeldet', /Schlüssel stimmt nicht/.test(falsch), falsch);
+  const nein = await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => new Response(sse('claude-haiku-5-5', 'refusal'), { headers: { 'content-type': 'text/event-stream' } }) }).catch(e => e.message);
+  pruefe('Claude: Ablehnung wird gemeldet', /abgelehnt/.test(nein));
+} catch (e) { pruefe('Claude-Anbindung', false, e.stack); }
+
+document.getElementById('summe').textContent = `${erg.filter(Boolean).length} von ${erg.length} Prüfungen bestanden`;
+document.title = `${erg.filter(Boolean).length}/${erg.length}`;
+</script></html>

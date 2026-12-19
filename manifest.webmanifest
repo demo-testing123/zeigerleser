@@ -1,0 +1,1 @@
+{"name":"Zeigerleser","short_name":"Zeigerleser","description":"Liest mit der Kamera, worauf der Mauszeiger auf einem anderen Bildschirm steht.","lang":"de","start_url":"./","display":"standalone","background_color":"#007c7a","theme_color":"#007c7a","icons":[{"src":"bilder/zeichen.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
