@@ -71,13 +71,13 @@ async function frageOffen({ schluessel, lesung, verlauf, eigene = '', knapp = fa
     if (ausfaelle.length === stufen.length) await warte(Math.min(8000, Math.max(3000, ausfaelle[0].warten)));   // zum Schluss die erste noch einmal
     try {
       const a = await frageStufe({ st, ids, neu, schluessel, beiText, signal, abruf });
-      st.pause = 0;
+      st.pause = st.folge = 0;
       lesung.gespraech = { dienst: 'openrouter', verlauf: [...neu, { role: 'assistant', content: a.text }] };
       return a;
     } catch (e) {
       if (!(e instanceof Ausfall)) throw e;
       console.warn(`${ids[0]}: ${e.nr} ${e.message}`);
-      st.pause = Date.now() + 60000; ausfaelle.push(e);
+      st.folge = (st.folge ?? 0) + 1; st.pause = Date.now() + Math.min(9e5, 3e4 * 2 ** st.folge); ausfaelle.push(e);      // 1, 2, 4 … höchstens 15 Minuten meiden
     }
   }
   if (ausfaelle.every(e => e.nr === 404)) throw new Hinweis('Dein OpenRouter-Konto lässt gerade kein kostenloses Modell zu. Erlaube kostenlose Modelle auf openrouter.ai unter Settings, Privacy.');
@@ -214,9 +214,9 @@ function deute(e, A) {
   return new Hinweis(`Unerwarteter Fehler: ${e.message}`);
 }
 
-export function auftrag({ text, x, y }, eigene) {
+export function auftrag({ text, x, y, frage = '' }, eigene) {
   const ort = x == null ? '' : `Der Mauszeiger steht im Ausschnitt bei ${Math.round(x * 100)} % von links und ${Math.round(y * 100)} % von oben.\n`;
-  return `${ort}Erkannter Text:\n<erkannt>\n${text || '(nichts erkannt)'}\n</erkannt>${eigene ? `\n\nMeine Frage dazu: ${eigene}` : ''}`;
+  return `${ort}${frage ? `Diese Frage steht dem Mauszeiger am nächsten: ${frage}\n` : ''}Erkannter Text:\n<erkannt>\n${text || '(nichts erkannt)'}\n</erkannt>${eigene ? `\n\nMeine Frage dazu: ${eigene}` : ''}`;
 }
 
 function base64(bytes) {

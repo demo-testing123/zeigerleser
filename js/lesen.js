@@ -1,6 +1,7 @@
 // Texterkennung auf dem Gerät. Zuerst PP-OCR (js/leser-worker.js), das auch dunkle, verrauschte und spiegelnde Bilder liest.
 // Läuft das im Browser nicht oder lässt es sich nicht laden, springt Tesseract ein.
 import { fuerTexterkennung, leinwand } from './bild.js';
+import { zusammen, verteileFelder } from './zeilen.js';
 
 const TESSERACT = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.esm.min.js';
 let erkenner = null;
@@ -35,10 +36,10 @@ export async function liesEntschaerft(leinwaende) {
     return { ...brauchbar(r), bild: c };
   } catch (f) { console.warn('Entschärfen ging nicht:', f); return null; }
 }
-const brauchbar = r => ({ text: r.guete < 25 ? '' : saeubere(r.text), guete: r.guete });          // darunter ist es geratener Buchstabensalat
+const brauchbar = r => ({ text: r.guete < 25 ? '' : saeubere(r.text), guete: r.guete, zeilen: r.guete < 25 ? [] : r.zeilen ?? [] });          // darunter ist es geratener Buchstabensalat
 
-async function ladePaddle(fortschritt) {
-  if (typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') throw new Error('Browser zu alt');
+/** Ein Hintergrundprozess. ruf(auftrag, mitgeben) liefert seine Antwort. */
+async function starteProzess(nurLesen, fortschritt = () => {}) {
   const w = new Worker(new URL('./leser-worker.js', import.meta.url), { type: 'module' }), offen = new Map();
   let nr = 0, uhr;
   const alleAb = e => { clearTimeout(uhr); for (const [, ab] of offen.values()) ab(e); offen.clear(); };
@@ -51,11 +52,28 @@ async function ladePaddle(fortschritt) {
   w.onerror = e => alleAb(new Error(e.message || 'Hintergrundprozess startet nicht'));
   const ruf = (d, mit = []) => new Promise((ok, ab) => { offen.set(++nr, [ok, ab]); w.postMessage({ ...d, nr }, mit); });
   geduld();
-  try { await ruf({ art: 'start' }); } catch (e) { w.terminate(); throw e; } finally { clearTimeout(uhr); }
+  try { await ruf({ art: 'start', nurLesen }); } catch (e) { w.terminate(); throw e; } finally { clearTimeout(uhr); }
+  return { ruf };
+}
+/** So viele Prozesse lesen gleichzeitig Zeilen. Bei wenig Speicher oder wenigen Kernen nur einer. */
+const prozesse = () => {
+  const kerne = navigator.hardwareConcurrency ?? 2, speicher = navigator.deviceMemory ?? 4;
+  return kerne < 4 || speicher < 4 ? 1 : kerne < 8 || speicher < 6 ? 2 : 3;
+};
+async function ladePaddle(fortschritt) {
+  if (typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') throw new Error('Browser zu alt');
+  const alle = [await starteProzess(false, fortschritt)];
+  // Die Helfer danach: Das Modell liegt dann schon im Speicher des Browsers. Klappt einer nicht, geht es ohne ihn.
+  const helfer = (async () => { for (let i = 1; i < prozesse(); i++) alle.push(await starteProzess(true)); })().catch(e => console.warn('Weitere Leseprozesse starten nicht:', e));
   return {
-    name: 'paddle',
-    lies: async (c, ganz) => { const bild = await createImageBitmap(c); return ruf({ art: 'lies', bild, ganz }, [bild]); },
-    entschaerft: async cs => { const bilder = await Promise.all(cs.map(c => createImageBitmap(c))); return ruf({ art: 'entschaerft', bilder }, bilder); },
+    name: 'paddle', helfer,
+    lies: async (c, ganz) => {
+      const { felder } = await alle[0].ruf({ art: 'finden', bild: await createImageBitmap(c), ganz });
+      const teile = verteileFelder(felder, alle.length);
+      const gelesen = await Promise.all(teile.map(async (t, i) => t.length ? (await alle[i].ruf({ art: 'zeilen', bild: await createImageBitmap(c), felder: t })).felder : []));
+      return zusammen(gelesen.flat(), c.height);
+    },
+    entschaerft: async cs => { const bilder = await Promise.all(cs.map(c => createImageBitmap(c))); return alle[0].ruf({ art: 'entschaerft', bilder }, bilder); },
   };
 }
 async function ladeTesseract(fortschritt) {
@@ -81,7 +99,17 @@ const FRAGEWORT = /^(?:[\p{N}]+[.):]?\s*|(?:frage|aufgabe|question|task)\s*[\p{N
 /** Steckt im Text eine Frage oder Aufgabe? */
 const istFrage = z => /\p{L}{2,}.*\?/u.test(z) || FRAGEWORT.test(z.trim());
 export const enthaeltFrage = text => text.split('\n').some(istFrage);
-/** Nur die Frage selbst, als Überschrift für die Antwort */
+/** Die Frage, bei der die Maus steht: auf ihr selbst oder auf den Antworten darunter. zeilen: von oben nach unten, y und h in Anteilen der Bildhöhe */
+export function frageBei(zeilen, y) {
+  const fragen = zeilen.map((z, i) => ({ ...z, i })).filter(z => istFrage(z.text));
+  if (!fragen.length || (y == null && fragen.length > 1)) return '';
+  const f = fragen.filter(z => z.y - z.h * .6 <= y).at(-1) ?? fragen[0];
+  // Umbrochene Frage: die Zeile darüber gehört dazu, wenn sie dicht darüber steht, nicht abgeschlossen ist und wie ein Satz aussieht
+  const vor = zeilen[f.i - 1], dazu = vor && f.y - vor.y < f.h * 2 && !/[.?!:)]\s*$/.test(vor.text) && vor.text.split(/\s+/).length > 3;
+  const nach = zeilen[f.i + 1], weiter = !/[.?!]\s*$/.test(f.text) && nach && nach.y - f.y < f.h * 2 && /\?\s*$/.test(nach.text);
+  return [dazu && vor.text, f.text, weiter && nach.text].filter(Boolean).join(' ').slice(0, 300);
+}
+/** Nur die Fragen selbst, als Überschrift, wenn unklar ist, welche gemeint ist */
 export const fragezeilen = text => text.split('\n').filter(istFrage).slice(0, 2).join(' · ');
 
 /** 0..1, wie sehr sich zwei Texte im Wortbestand gleichen. */

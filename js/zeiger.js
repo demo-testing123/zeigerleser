@@ -76,10 +76,12 @@ export class BewegungsFinder extends Finder {
     this.rausch = new Float32Array(n).fill(2); this.still = new Uint8Array(n);
     this.vor = new Uint8Array(n); this.jetzt = new Uint8Array(n);
     this.min = new Float32Array(n); this.max = new Float32Array(n); this.zw = new Float32Array(n); this.zw2 = new Float32Array(n);
+    this.vmin = new Float32Array(n); this.vmax = new Float32Array(n);
     this.glatt = new Uint8Array(n);
-    this.spuren = []; this.wechselSeit = 0; this.ruhigeBilder = 0; this.geaendert = false;
+    this.spuren = []; this.wechselSeit = 0; this.ruhigeBilder = 0; this.geaendert = false; this.belegt = 0;
   }
   neu(g) {
+    this.belegt = 0;
     this.grund = Float32Array.from(g); this.vor.set(g);
     this.rausch.fill(2); this.still.fill(0); this.spuren = [];
     this.versatz = { x: 0, y: 0 }; this.profil = this.#profile(g);
@@ -104,8 +106,8 @@ export class BewegungsFinder extends Finder {
     return best < null0 * .8 ? bei : 0;
   }
   // Kleinster und größter Hintergrundwert im 3×3-Feld: schluckt Bruchteile von Pixeln Zittern.
-  #spanne() {
-    const { b, h, n, grund: g, min, max, zw, zw2 } = this;
+  #spanne(g = this.grund, min = this.min, max = this.max) {
+    const { b, n, zw, zw2 } = this;
     for (let i = 1; i < n - 1; i++) {
       const a = g[i - 1], m = g[i], c = g[i + 1];
       zw[i] = a < m ? (a < c ? a : c) : (m < c ? m : c);
@@ -147,13 +149,16 @@ export class BewegungsFinder extends Finder {
     let k = 0, s = 0; while (s < zahl / 2) s += hist[k++];
     const licht = k - 1 - 255;
 
+    // Ändert sich die Seite gerade, darf Zittern der Kamera nicht als Unruhe zählen: mit dem 3×3-Feld des vorigen Bilds vergleichen
+    const duldsam = this.geaendert || !!this.wechselSeit, { vmin, vmax } = this;
+    if (duldsam) this.#spanne(this.vor, vmin, vmax);
     this.#spanne(); this.leere();
     const { min, max, vor, rausch, still, grund, masse, mx, my, regung, zb, zh } = this;
     const rand = 4 + Math.max(Math.abs(dx), Math.abs(dy));
     for (let y = rand; y < h - rand; y++) {
       const zy = Math.floor(y / Z); if (zy >= zh) break;
       for (let x = rand, i = y * b + rand; x < b - rand; x++, i++) {
-        const v = j[i] - licht, f = Math.abs(j[i] - vor[i]);
+        const w = j[i], v = w - licht, f = duldsam ? (w > vmax[i] ? w - vmax[i] : w < vmin[i] ? vmin[i] - w : 0) : Math.abs(w - vor[i]);
         const d = v > max[i] ? v - max[i] : v < min[i] ? min[i] - v : 0;
         const ueber = d - 12 - 2.5 * rausch[i];
         if (ueber > 0) {
@@ -217,14 +222,17 @@ export class BewegungsFinder extends Finder {
     const reich = this.b * .35;
     if (this.pos && t - this.zuletzt < 450) {
       const dt = Math.min(200, t - this.pos.t), vx = this.pos.x + this.tempo.x * dt, vy = this.pos.y + this.tempo.y * dt;
+      // Steht an der alten Stelle noch etwas, ist der Zeiger nicht weg: Dann flimmert anderswo nur Schrift
+      const steht = this.belegt > 60 && this.#deckung(this.pos.x, this.pos.y) > this.belegt * .5;
       let best = null, wert = Infinity;
       for (const f of mobil) {
         const zurAlten = Math.hypot(f.x - this.pos.x, f.y - this.pos.y);
         if (mobil.length > 1 && zurAlten < 3) continue;
+        if (zurAlten > 12 && steht) continue;
         const d = Math.min(Math.hypot(f.x - vx, f.y - vy), zurAlten + 6) - Math.min(20, f.masse / 60);
         if (zurAlten < reich && d < wert) { wert = d; best = f; }
       }
-      if (best) { this.setze(best.x, best.y, t); this.spuren = []; return; }
+      if (best) { this.setze(best.x, best.y, t); this.belegt = this.#deckung(best.x, best.y); this.spuren = []; return; }
     }
     const neu = [];
     for (const f of mobil) {
@@ -240,7 +248,7 @@ export class BewegungsFinder extends Finder {
       neu.push({ x: f.x, y: f.y, n: f.n, t, deckung: this.#deckung(f.x, f.y), treffer: spur ? spur.treffer + 1 : 0, weg: spur ? spur.weg : 0 });
     }
     const sicher = neu.filter(s => s.treffer >= 2 && s.weg > 6).sort((a, c) => c.treffer - a.treffer || c.weg - a.weg)[0];
-    if (sicher) { this.setze(sicher.x, sicher.y, t); this.spuren = []; return; }
+    if (sicher) { this.setze(sicher.x, sicher.y, t); this.belegt = sicher.deckung; this.spuren = []; return; }
     this.spuren = neu.concat(this.spuren.filter(s => t - s.t < 350)).slice(0, 40);
   }
 }

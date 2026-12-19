@@ -1,5 +1,7 @@
 // Texterkennung PP-OCR (PaddlePaddle, Apache-2.0) in einem eigenen Hintergrundprozess, gerechnet mit ONNX Runtime Web.
 // Ein kleines Netz findet die Textzeilen, ein zweites liest jede Zeile. Das Bild verlässt das Gerät dafür nicht.
+import { zusammen } from './zeilen.js';
+
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const HF = 'https://huggingface.co/PaddlePaddle/';
 const DATEIEN = {
@@ -33,13 +35,14 @@ async function hole({ url, sha, bytes }) {
   if (!alt) await lager?.put(url, new Response(daten)).catch(() => { /* kein Platz: nächstes Mal neu laden */ });
   return daten;
 }
-async function starte() {
+/** nurLesen: zusätzlicher Prozess, der nur Zeilen liest. */
+async function starte(nurLesen) {
   ort = await import(ORT + 'ort.wasm.bundle.min.mjs');
   ort.env.wasm.wasmPaths = ORT; ort.env.wasm.numThreads = 1;
-  const [f, l, z] = await Promise.all([hole(DATEIEN.finden), hole(DATEIEN.lesen), hole(DATEIEN.zeichen)]);
+  const [f, l, z] = await Promise.all([nurLesen ? null : hole(DATEIEN.finden), hole(DATEIEN.lesen), hole(DATEIEN.zeichen)]);
   const yml = new TextDecoder().decode(z), roh = [...yml.slice(yml.indexOf('character_dict')).matchAll(/^\s*- (.*)$/gm)].map(m => m[1]);
   zeichen = ['', ...roh.map(t => t.startsWith("'") ? t.slice(1, -1).replace(/''/g, "'") : t.startsWith('"') ? JSON.parse(t) : t), ' '];
-  finder = await ort.InferenceSession.create(f, { executionProviders: ['wasm'] });
+  if (f) finder = await ort.InferenceSession.create(f, { executionProviders: ['wasm'] });
   leser = await ort.InferenceSession.create(l, { executionProviders: ['wasm'] });
   const leer = new OffscreenCanvas(96, HOEHE); leer.getContext('2d').fillRect(0, 0, 96, HOEHE);
   const probe = await leseZeile(leer, { x0: 0, y0: 0, x1: 96, y1: HOEHE });      // wärmt vor und prüft die Zeichenliste
@@ -87,17 +90,10 @@ async function leseZeile(bild, { x0, y0, x1, y1 }) {
   }
   return { text: text.trim(), guete: n ? summe / n : 0, klassen };
 }
-async function lies(bild, ganz) {
-  const felder = await findeZeilen(bild, ganz ? 1280 : 960), zeilen = [];
-  for (const f of felder) Object.assign(f, await leseZeile(bild, f));
-  // Was auf gleicher Höhe steht, gehört in eine Zeile
-  for (const f of felder.filter(f => f.text && f.guete > .5).sort((a, c) => a.y0 + a.y1 - c.y0 - c.y1)) {
-    const z = zeilen.at(-1), m = (f.y0 + f.y1) / 2;
-    if (z && Math.abs(m - (z[0].y0 + z[0].y1) / 2) < (z[0].y1 - z[0].y0) * .35) z.push(f); else zeilen.push([f]);
-  }
-  let summe = 0, n = 0;
-  for (const f of felder) if (f.text) { summe += f.guete * f.text.length; n += f.text.length; }
-  return { text: zeilen.map(z => z.sort((a, c) => a.x0 - c.x0).map(f => f.text).join(' ')).join('\n'), guete: n ? Math.round(summe / n * 100) : 0 };
+async function leseFelder(bild, felder) {
+  const aus = [];
+  for (const f of felder) { const { text, guete } = await leseZeile(bild, f); aus.push({ ...f, text, guete }); }
+  return aus;
 }
 
 /** Weichzeichnen mit dem Kern k (Mitte zuerst). q und z dürfen dasselbe Feld sein. */
@@ -153,11 +149,15 @@ let kette = Promise.resolve();
 onmessage = ({ data: d }) => {
   kette = kette.then(async () => {
     try {
-      if (d.art === 'start') { await starte(); postMessage({ nr: d.nr }); } else if (d.art === 'entschaerft') {
-        const c = entschaerfe(d.bilder), r = await lies(c, false), bild = c.transferToImageBitmap();
+      if (d.art === 'start') { await starte(d.nurLesen); postMessage({ nr: d.nr }); }
+      if (d.art === 'finden') postMessage({ nr: d.nr, felder: await findeZeilen(d.bild, d.ganz ? 1280 : 960) });
+      if (d.art === 'zeilen') postMessage({ nr: d.nr, felder: await leseFelder(d.bild, d.felder) });
+      if (d.art === 'entschaerft') {
+        const c = entschaerfe(d.bilder), r = zusammen(await leseFelder(c, await findeZeilen(c, 960)), c.height), bild = c.transferToImageBitmap();
         for (const b of d.bilder) b.close();
         postMessage({ nr: d.nr, ...r, bild }, [bild]);
-      } else { postMessage({ nr: d.nr, ...await lies(d.bild, d.ganz) }); d.bild.close(); }
+      }
+      d.bild?.close();
     } catch (e) { postMessage({ nr: d.nr, fehler: String(e?.message ?? e) }); }
   });
 };
