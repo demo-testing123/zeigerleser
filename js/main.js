@@ -1,7 +1,8 @@
 import * as B from './bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './zeiger.js';
-import { bereite, lies, enthaeltFrage, aehnlich } from './lesen.js';
-import { frage, auftrag, MODELLE, Hinweis } from './claude.js';
+import { bereite, lies, enthaeltFrage, aehnlich, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
+import { frage, auftrag, MODELLE, Hinweis } from './ki.js';
+import { anmeldeAdresse, zurueckVonAnmeldung, restHeute } from './anmelden.js';
 import { oeffne, verbinde, qrSvg, zufall } from './verbindung.js';
 import { Szene } from './szene.js';
 
@@ -9,26 +10,37 @@ const $ = id => document.getElementById(id);
 const oben = $('oben'), ox = oben.getContext('2d');
 
 // --- Einstellungen -----------------------------------------------------------------------------
-const einst = { modell: 'claude-opus-5-5', auto: 'frage', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false };
-let schluessel = '';
+const einst = { ki: 'kostenlos', auto: 'frage', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false };
+let zugang = { openrouter: '', claude: '' };
+const schluessel = () => zugang[MODELLE[einst.ki].dienst];
 try {
   Object.assign(einst, JSON.parse(localStorage.getItem('zeigerleser.einst') ?? '{}'));
-  schluessel = localStorage.getItem('zeigerleser.schluessel') ?? '';
+  Object.assign(zugang, JSON.parse(localStorage.getItem('zeigerleser.zugang') ?? '{}'));
 } catch { /* ohne Speicher */ }
-if (!MODELLE[einst.modell]) einst.modell = 'claude-opus-5-5';
+if (!Object.hasOwn(MODELLE, einst.ki)) einst.ki = 'kostenlos';
 function sichere() {
   try {
     localStorage.setItem('zeigerleser.einst', JSON.stringify(einst));
-    if (einst.merken && schluessel) localStorage.setItem('zeigerleser.schluessel', schluessel);
-    else localStorage.removeItem('zeigerleser.schluessel');
+    if (einst.merken && (zugang.openrouter || zugang.claude)) localStorage.setItem('zeigerleser.zugang', JSON.stringify(zugang));
+    else localStorage.removeItem('zeigerleser.zugang');
   } catch { /* ohne Speicher */ }
 }
 
 // --- Zustand -----------------------------------------------------------------------------------
-let rolle = 'start';                 // start | kamera | probe | anzeige
+let rolle = 'start';                 // start | kamera | probe | anzeige | laptop
 let quelle = null;                   // { el, b, h }
 let ecken = B.VOLLBILD, finder = null, finderArt = '', letzte = null;
 let gelesen = true, eckModus = false, farbWahl = false, leitung = null, gaeste = 0, ausgaben = 0;
+let eingerichtet = false, bekannteForm = null, laptop = null;
+let markenZeit = -1e9, markenSuche = 0, schriftStand = null, schriftTest = false;
+const filmt = () => rolle !== 'anzeige' && rolle !== 'laptop';
+let formFuer = null, formWert = 1.6;
+/** Echtes Seitenverhältnis des gefilmten Bildschirms: von der Einrichtung bekannt oder geschätzt. */
+function form() {
+  if (bekannteForm) return bekannteForm;
+  if (formFuer !== ecken) { formFuer = ecken; formWert = B.schaetze(ecken, quelle.b, quelle.h).form; }
+  return formWert;
+}
 const szene = new Szene(), arbeit = new B.Arbeitsbild(), lesungen = [];
 const GROESSE = { zeile: [.62, .15], absatz: [.62, .44], alles: [1, 1] };
 const LAGEN = { sucht: 'Maus kurz bewegen', bewegt: 'folgt dem Zeiger', ruht: 'Zeiger ruht', wechsel: 'Seite wechselt' };
@@ -84,7 +96,9 @@ async function starteKamera() {
     setzeRolle('kamera'); setzeQuelle(v, v.videoWidth, v.videoHeight);
     melde(null); wach(); fuelleKameras(); ladeErkennung();
     // Die Belichtung braucht einen Moment, erst dann nach dem Bildschirm suchen
-    setTimeout(() => { if (rolle === 'kamera') sucheEcken(true); }, 900);
+    eingerichtet = false; schriftStand = null; markenZeit = -1e9;
+    if (bekannteForm) melde('Richte das Handy so aus, dass alle vier Marken im Bild sind.', 0);
+    else setTimeout(() => { if (rolle === 'kamera' && !eingerichtet) sucheEcken(true); }, 900);
   } catch (e) {
     if (einst.kamera && e.name === 'OverconstrainedError') { einst.kamera = ''; sichere(); return starteKamera(); }
     melde(e.name === 'NotAllowedError' ? 'Ohne Kamera-Erlaubnis geht es nicht. Du kannst sie in den Website-Einstellungen des Browsers erteilen.'
@@ -103,8 +117,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && ro
 
 function sucheEcken(vonSelbst = false) {
   const e = B.findeBildschirm(quelle.el, quelle.b, quelle.h);
-  if (e) { ecken = e; finder = null; melde('Bildschirm gefunden. Beweg jetzt kurz die Maus.'); return; }
-  melde('Bildschirm nicht sicher erkannt. Bitte die Ecken von Hand setzen.');
+  if (e) { ecken = e; finder = null; eingerichtet = true; melde('Bildschirm gefunden. Beweg jetzt kurz die Maus.'); return; }
+  melde('Bildschirm nicht sicher erkannt. Öffne diese Seite am Laptop und wähle „Es soll gelesen werden“, oder zieh die Ecken von Hand.', 9000);
   if (vonSelbst) { ecken = [{ x: .1, y: .1 }, { x: .9, y: .1 }, { x: .9, y: .9 }, { x: .1, y: .9 }]; eckenAn(true); }
 }
 
@@ -125,11 +139,13 @@ function schleife() {
   const t = performance.now();
   try {
     if (rolle === 'start' || rolle === 'probe') szene.spiele(t);
-    if (quelle && rolle !== 'anzeige' && (quelle.el !== $('video') || quelle.el.readyState >= 2)) {
+    if (quelle && filmt() && (quelle.el !== $('video') || quelle.el.readyState >= 2)) {
       const v = quelle.el;
       if (v === $('video') && v.videoWidth && (v.videoWidth !== quelle.b || v.videoHeight !== quelle.h)) {   // Handy gedreht
-        setzeQuelle(v, v.videoWidth, v.videoHeight); sucheEcken(true);
+        setzeQuelle(v, v.videoWidth, v.videoHeight); eingerichtet = false;
+        if (!bekannteForm) sucheEcken(true);
       }
+      if (rolle === 'kamera') pruefeMarken(t);
       if (!eckModus) verfolge(t);
       zeichneOben();
     }
@@ -137,7 +153,9 @@ function schleife() {
   setTimeout(schleife, Math.max(8, 70 - (performance.now() - t)));
 }
 function verfolge(t) {
-  const a = arbeit.hole(quelle.el, quelle.b, quelle.h, ecken);
+  if (t - markenZeit < 2500) { lage('Einrichten'); finder = null; letzte = null; gelesen = true; return; }
+  if (markenZeit > 0) beendeEinrichtung();
+  const a = arbeit.hole(quelle.el, quelle.b, quelle.h, ecken, form());
   const nachFarbe = rolle === 'kamera' && einst.suche === 'farbe' && einst.farbe, art = nachFarbe ? 'farbe' + einst.farbe : 'bewegung';
   if (!finder || finder.b !== a.b || finder.h !== a.h || finderArt !== art) {
     const alt = finder?.pos && { x: finder.pos.x / finder.b, y: finder.pos.y / finder.h };
@@ -153,6 +171,87 @@ function verfolge(t) {
   if (gaeste && t - lupeZeit > 500) { lupeZeit = t; sendeLupe(); }
 }
 
+// --- Einrichten am Laptop --------------------------------------------------------------------------
+let seiteNeu = false;
+const weitester = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)));
+
+/** Handy: hält nach den vier Marken Ausschau. Tauchen sie später wieder auf, richtet es sich neu ein. */
+function pruefeMarken(t) {
+  const offen = !eingerichtet || t - markenZeit < 3000;
+  if (letzte?.zustand === 'wechsel' || letzte?.stabil) seiteNeu = true;         // nur dann können Marken aufgetaucht sein
+  if (!(offen || seiteNeu) || t - markenSuche < 900 || letzte?.zustand === 'bewegt' || letzte?.zustand === 'wechsel') return;
+  markenSuche = t; seiteNeu = false;
+  const neu = B.findeMarken(quelle.el, quelle.b, quelle.h);
+  if (!neu) return;
+  const weit = weitester(ecken, neu);
+  ecken = weit > .015 ? neu : ecken.map((p, i) => ({ x: p.x * .6 + neu[i].x * .4, y: p.y * .6 + neu[i].y * .4 }));
+  if (eckModus) eckenAn(false);
+  if (!eingerichtet || weit > .015) schriftStand = null;
+  eingerichtet = true; markenZeit = t;
+  if (!schriftStand && !schriftTest) pruefeSchrift();
+}
+async function pruefeSchrift() {
+  schriftTest = true; melde('Marken gefunden. Ich prüfe, wie klein die Schrift sein darf …', 0);
+  laptop?.sende({ art: 'stand', stufe: 'prueft' });
+  const fuer = ecken;
+  try {
+    const stand = {};
+    for (const seite of ['links', 'rechts']) {
+      const c = B.entzerre(quelle.el, quelle.b, quelle.h, ecken, SCHRIFTPROBE[seite], 1500, form());
+      stand[seite] = kleinsteSchrift((await lies(B.fuerTexterkennung(c))).text, SCHRIFTPROBE[seite].worte);
+    }
+    if (weitester(fuer, ecken) < .02) {
+      schriftStand = stand; melde(einrichtungsText(stand), 0); laptop?.sende({ art: 'stand', stufe: 'fertig', ...stand });
+      if (Math.max(stand.links, stand.rechts) > 20) setTimeout(() => { schriftStand = null; }, 2500);   // weiter versuchen
+    }
+  } catch (e) { console.error(e); melde('Die Schriftprobe hat nicht geklappt. Internet prüfen.'); schriftStand = { links: 99, rechts: 99 }; }
+  schriftTest = false;
+}
+function beendeEinrichtung() {
+  markenZeit = -1e9; laptop?.schliesse(); laptop = null;
+  melde('Eingerichtet. Beweg jetzt kurz die Maus.');
+}
+
+let maleQr = null;
+addEventListener('resize', () => { if (rolle === 'laptop') maleQr?.().catch(() => {}); });
+/** Laptop: zeigt Marken, QR-Code und Schriftprobe im Vollbild. */
+async function richteLaptopEin() {
+  document.documentElement.requestFullscreen?.().catch(() => { /* dann eben mit F11 */ });
+  setzeRolle('laptop'); $('einrichten').hidden = false; wach();
+  const p = { kennung: zufall(16), geheim: zufall(20) };
+  let verbunden = false;
+  // Das Handy braucht das Seitenverhältnis des ganzen Bildschirms, deshalb bei jeder Größenänderung neu
+  maleQr = async () => {
+    if (!verbunden) $('e-stand').textContent = innerHeight < screen.height * .97 ? 'Drück F11, damit diese Seite den ganzen Bildschirm füllt.' : 'Wartet auf das Handy …';
+    $('e-qr').innerHTML = await qrSvg(`${location.origin}${location.pathname}#filmen-${p.kennung}-${p.geheim}-${innerWidth}x${innerHeight}`);
+  };
+  try {
+    await maleQr();
+    const l = await oeffne({ ...p,
+      melde: n => { verbunden = n > 0; if (n) $('e-stand').textContent = 'Handy verbunden. Es sucht die vier Marken …'; },
+      beiNachricht: d => {
+        if (d.art !== 'stand') return;
+        $('e-stand').textContent = d.stufe === 'fertig' ? einrichtungsText({ links: Number(d.links), rechts: Number(d.rechts) }) : 'Marken gefunden. Das Handy prüft die Schrift …';
+      },
+    });
+    if (rolle === 'laptop') laptop = l; else l.schliesse();
+  } catch (e) { $('e-stand').textContent = e.message; }
+}
+function schliesseLaptop() {
+  if (rolle !== 'laptop') return;
+  laptop?.schliesse(); laptop = null; sperre?.release?.();
+  $('einrichten').hidden = true; setzeRolle('start'); zeigeProbe();
+  if (document.fullscreenElement) document.exitFullscreen();
+}
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) schliesseLaptop(); });
+$('einrichten').insertAdjacentHTML('afterbegin', [[0, 0], [1, 0], [1, 1], [0, 1]].map(([r, u]) => {
+  const { a, b } = B.MARKEN;
+  return `<svg viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true" style="left:${(r ? 1 - a : a) * 100}%;top:${(u ? 1 - b : b) * 100}%"><path d="M0 0h7v7H0z"/><path fill="#fff" d="M1 1h5v5H1z"/><path d="M2 2h3v3H2z"/></svg>`;
+}).join(''));
+for (const seite of ['links', 'rechts']) $('einrichten').querySelector(`.${seite}`).append(...SCHRIFTPROBE[seite].worte.map((w, i) => {
+  const z = document.createElement('div'); z.textContent = w; z.style.fontSize = `${SCHRIFTPROBE.px[i]}px`; return z;
+}));
+
 // --- Lesen -------------------------------------------------------------------------------------
 let liest = false, wartet = null, letzteSignatur = null;
 const alsJpeg = (c, guete = .86) => new Promise(ok => c.toBlob(async b => ok(new Uint8Array(await b.arrayBuffer())), 'image/jpeg', guete));
@@ -163,12 +262,12 @@ function ladeErkennung() {
     .catch(e => { console.error(e); melde('Die Texterkennung lädt nicht. Internet prüfen und erneut versuchen.', 0); });
 }
 async function lese(vonHand = false) {
-  if (!quelle || rolle === 'start' || rolle === 'anzeige') return;
+  if (!quelle || rolle === 'start' || !filmt()) return;
   if (liest) { wartet = { vonHand: vonHand || !!wartet?.vonHand }; return; }
   liest = true;
   try {
     const bereich = einst.bereich, a = ausschnitt(bereich);
-    const c = B.entzerre(quelle.el, quelle.b, quelle.h, ecken, a.r, bereich === 'alles' ? 2200 : 1500);
+    const c = B.entzerre(quelle.el, quelle.b, quelle.h, ecken, a.r, bereich === 'alles' ? 2200 : 1500, form());
     const sig = B.signatur(c);
     if (!vonHand && B.unterschied(sig, letzteSignatur) < 2.2) return;      // steht schon da
     letzteSignatur = sig;
@@ -188,7 +287,7 @@ function verteile(l) {
   empfange(l, gaeste > 0);
 }
 
-/** Nimmt eine Lesung an (erst das Bild, dann der Text) und fragt bei Bedarf Claude. */
+/** Nimmt eine Lesung an (erst das Bild, dann der Text) und fragt bei Bedarf die KI. */
 function empfange(l, nurZeigen = false) {
   let e = lesungen.find(x => x.id === l.id);
   if (!e) {
@@ -197,10 +296,10 @@ function empfange(l, nurZeigen = false) {
     for (const alt of lesungen.splice(40)) { URL.revokeObjectURL(alt.url); alt.karte.remove(); }
   } else if (l.text != null) Object.assign(e, { text: l.text, guete: l.guete });
   male(e); leerText();
-  if (nurZeigen || e.gefragt || !schluessel || e.text == null) return;
+  if (nurZeigen || e.gefragt || !schluessel() || e.text == null) return;
   if (einst.auto === 'immer' || (einst.auto === 'frage' && enthaeltFrage(e.text))) {
     const bekannt = !e.hand && lesungen.find(x => x !== e && x.gespraech && x.text && aehnlich(x.text, e.text) > .8);
-    if (bekannt) { Object.assign(e, { antwort: bekannt.antwort, gespraech: bekannt.gespraech, gefragt: true }); male(e); } else frageClaude(e);
+    if (bekannt) { Object.assign(e, { antwort: bekannt.antwort, gespraech: bekannt.gespraech, von: bekannt.von, gefragt: true }); male(e); } else frageKi(e);
   }
 }
 
@@ -211,12 +310,12 @@ function baueKarte(e) {
   q('time').textContent = new Date(e.zeit).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   q('img').src = e.url;
   q('.bild').onclick = () => { $('grossbild').src = e.url; $('d-bild').showModal(); };
-  q('.fragen').onclick = () => frageClaude(e);
+  q('.fragen').onclick = () => frageKi(e);
   q('.kopie').onclick = ev => kopiere([e.antwort, e.text].filter(Boolean).join('\n\n'), ev.target);
   q('.teilen').onclick = ev => teile(e, ev.target);
   q('.eigene').onsubmit = ev => {
     ev.preventDefault(); const f = q('.eigene input'), t = f.value.trim();
-    if (t) frageClaude(e, t).then(gut => { if (gut) f.value = ''; });
+    if (t) frageKi(e, t).then(gut => { if (gut) f.value = ''; });
   };
   $('liste').prepend(k);
 }
@@ -225,23 +324,24 @@ function male(e) {
   q('.text').textContent = e.text == null ? 'wird gelesen …' : e.text || 'Kein Text erkannt.';
   q('.guete').textContent = e.text && e.guete < 65 ? 'schlecht lesbar, näher heran oder schärfer stellen' : '';
   q('.antwort').hidden = !e.antwort && !e.denkt;
-  q('.antwort').textContent = e.antwort || 'Claude überlegt …';
+  q('.antwort').textContent = e.antwort || 'KI überlegt …';
+  q('.von').textContent = e.von ?? '';
   q('.hinweis').hidden = !e.fehler; q('.hinweis').textContent = e.fehler ?? '';
-  q('.fragen').disabled = !!e.denkt; q('.fragen').textContent = e.gespraech ? 'Neu fragen' : 'Claude fragen';
+  q('.fragen').disabled = !!e.denkt; q('.fragen').textContent = e.gespraech ? 'Neu fragen' : 'KI fragen';
 }
-async function frageClaude(e, eigene = '') {
+async function frageKi(e, eigene = '') {
   if (e.denkt) return false;
-  if (!schluessel) { einstellungen(); $('schluessel').focus(); return false; }
+  if (!schluessel()) { einstellungen(); return false; }
   if (!eigene) e.gespraech = null;
   const vorher = eigene && e.antwort ? `${e.antwort}\n\n${eigene}\n` : '', alt = e.antwort;
   Object.assign(e, { gefragt: true, denkt: true, fehler: null, antwort: vorher }); male(e);
   try {
-    const a = await frage({ schluessel, modell: einst.modell, lesung: e, eigene, beiText: t => { e.antwort = vorher + t; male(e); } });
-    e.antwort = vorher + a.text; ausgaben += a.dollar;
+    const a = await frage({ schluessel: schluessel(), modell: einst.ki, lesung: e, eigene, beiText: t => { e.antwort = vorher + t; male(e); } });
+    e.antwort = vorher + a.text; e.von = a.von; ausgaben += a.dollar;
     if (a.gekuerzt) e.fehler = 'Die Antwort wurde abgeschnitten.';
   } catch (f) {
     console.error(f); e.antwort = alt;
-    e.fehler = f instanceof Hinweis ? f.message : 'Claude ist gerade nicht erreichbar. Internet prüfen.';
+    e.fehler = f instanceof Hinweis ? f.message : 'Die KI ist gerade nicht erreichbar. Internet prüfen.';
   }
   e.denkt = false; male(e);
   return !e.fehler;
@@ -277,6 +377,7 @@ function zeichneOben() {
     for (const p of ecken) { ox.beginPath(); ox.arc(p.x * b, p.y * h, 13 * dpr, 0, 7); ox.fillStyle = '#ffe98acc'; ox.fill(); rand(2 * dpr); }
     return;
   }
+  if (performance.now() - markenZeit < 2500) { zug(ecken); rand(3 * dpr); return; }
   if (letzte?.x == null) return;
   const m = B.matrix(ecken), { r } = ausschnitt(), dick = 2.5 * dpr;
   zug([B.punkt(m, r.u0, r.v0), B.punkt(m, r.u1, r.v0), B.punkt(m, r.u1, r.v1), B.punkt(m, r.u0, r.v1)]); rand(dick);
@@ -359,7 +460,7 @@ async function koppeln() {
 async function sendeLupe() {
   if (!letzte) return;
   const { zustand } = letzte, a = ausschnitt(einst.bereich === 'alles' ? 'alles' : 'absatz');
-  const c = B.entzerre(quelle.el, quelle.b, quelle.h, ecken, a.r, 560);
+  const c = B.entzerre(quelle.el, quelle.b, quelle.h, ecken, a.r, 560, form());
   leitung?.sende({ art: 'lupe', bild: await alsJpeg(c, .6), x: a.x, y: a.y, zustand, bereich: einst.bereich }, true);
 }
 async function werdeAnzeige(kennung, geheim) {
@@ -389,26 +490,47 @@ async function werdeAnzeige(kennung, geheim) {
 function setzeBereich(w) { einst.bereich = w; $(`ber-${w}`).checked = true; sichere(); }
 const zeigeWeile = () => { $('weile-wert').textContent = `${Number($('weile').value).toLocaleString('de-DE', { minimumFractionDigits: 1 })} s`; };
 function einstellungen() {
-  $('schluessel').value = schluessel; $('merken').checked = einst.merken; $('modell').value = einst.modell; $('auto').value = einst.auto;
+  $('schluessel').value = zugang.claude; $('merken').checked = einst.merken; $('modell').value = einst.ki; $('auto').value = einst.auto;
+  zeigeDienst();
   $('suche').value = einst.suche; $('weile').value = einst.weile; zeigeWeile();
   $('kosten').textContent = ausgaben ? `Seit dem Öffnen etwa ${(ausgaben * 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} US-Cent verbraucht (geschätzt).` : '';
   $('d-einst').showModal();
 }
+/** Zeigt zum gewählten Modell die passende Anmeldung. */
+function zeigeDienst() {
+  const { dienst } = MODELLE[$('modell').value], da = !!zugang.openrouter;
+  $('f-openrouter').hidden = dienst !== 'openrouter'; $('f-claude').hidden = dienst !== 'claude';
+  $('b-anmelden').hidden = da; $('b-abmelden').hidden = !da;
+  $('or-stand').textContent = da ? 'Angemeldet.' : 'Noch nicht angemeldet.';
+  if (da && dienst === 'openrouter') restHeute(zugang.openrouter).then(n => { if (n != null && zugang.openrouter) $('or-stand').textContent = `Angemeldet. Heute noch ${n} kostenlose Fragen.`; });
+}
+function zeigeKiLage() {
+  $('ki-lage').firstElementChild.textContent = schluessel() ? `Antworten: ${MODELLE[einst.ki].name}` : 'Für Antworten fehlt noch die KI. Lesen geht auch ohne.';
+  $('b-ki').textContent = schluessel() ? 'Ändern' : 'Einrichten';
+}
 $('modell').append(...Object.entries(MODELLE).map(([id, m]) => new Option(m.name, id)));
+$('modell').onchange = zeigeDienst;
+$('b-ki').onclick = () => einstellungen();
+$('b-anmelden').onclick = async () => { uebernimm(); location.assign(await anmeldeAdresse()); };
+$('b-abmelden').onclick = () => { zugang.openrouter = ''; sichere(); zeigeDienst(); };
 $('weile').oninput = zeigeWeile;
 $('b-einst').onclick = einstellungen;
 function uebernimm() {
   const alteKamera = einst.kamera, alteSuche = einst.suche;
-  schluessel = $('schluessel').value.trim();
-  Object.assign(einst, { merken: $('merken').checked, modell: $('modell').value, auto: $('auto').value, suche: $('suche').value, weile: Number($('weile').value), kamera: $('kamerawahl').value || (rolle === 'kamera' ? '' : einst.kamera) });
-  $('schluessel').value = ''; sichere();
+  zugang.claude = $('schluessel').value.trim();
+  Object.assign(einst, { merken: $('merken').checked, ki: $('modell').value, auto: $('auto').value, suche: $('suche').value, weile: Number($('weile').value), kamera: $('kamerawahl').value || (rolle === 'kamera' ? '' : einst.kamera) });
+  $('schluessel').value = ''; sichere(); zeigeKiLage();
   farbWahl = rolle === 'kamera' && einst.suche === 'farbe' && (alteSuche !== 'farbe' || !einst.farbe);
   if (farbWahl) melde('Tipp im Kamerabild genau auf den bunten Mauszeiger.', 0);
   if (rolle === 'kamera' && alteKamera !== einst.kamera) starteKamera();
 }
 $('d-einst').querySelector('form').addEventListener('submit', uebernimm);
 $('d-einst').addEventListener('cancel', uebernimm);
-$('b-kamera').onclick = starteKamera;
+$('b-laptop').onclick = richteLaptopEin;
+$('b-efertig').onclick = schliesseLaptop;
+$('b-kamera').onclick = () => { bekannteForm = null; starteKamera(); };
+const erste = $(matchMedia('(pointer: fine)').matches ? 'b-laptop' : 'b-kamera');
+erste.classList.add('erste'); $('anfang').querySelector('h2').after(erste);
 $('b-probe').onclick = () => { setzeRolle('probe'); zeigeProbe(); ladeErkennung(); wach(); };
 $('b-anzeige').onclick = () => {
   $('b-anzeige').lastElementChild.textContent = 'Öffne diese Seite am filmenden Gerät, wähle „Es filmt den anderen Bildschirm“ und dann „Handy koppeln“. Den QR-Code, der dort erscheint, mit der Kamera-App dieses Handys scannen.';
@@ -424,7 +546,8 @@ $('b-finden').onclick = () => sucheEcken();
 $('b-voll').onclick = () => { ecken = B.VOLLBILD; };
 $('b-koppeln').onclick = koppeln;
 $('b-ende').onclick = () => {
-  leitung?.schliesse(); leitung = null; gaeste = 0; stoppeKamera(); sperre?.release?.(); eckenAn(false); melde(null);
+  leitung?.schliesse(); leitung = null; gaeste = 0; laptop?.schliesse(); laptop = null;
+  bekannteForm = null; eingerichtet = false; markenZeit = -1e9; stoppeKamera(); sperre?.release?.(); eckenAn(false); melde(null);
   if (rolle === 'anzeige') history.replaceState(null, '', location.pathname);
   $('b-koppeln').textContent = 'Handy koppeln';
   setzeRolle('start'); zeigeProbe(); lage('Vorführung');
@@ -432,10 +555,26 @@ $('b-ende').onclick = () => {
 
 function ausLink() {
   const t = /^#anzeige-([a-z0-9]{16})-([a-z0-9]{20})$/.exec(location.hash);
-  if (t) { stoppeKamera(); leitung?.schliesse(); werdeAnzeige(t[1], t[2]); }
-  return !!t;
+  if (t) { stoppeKamera(); leitung?.schliesse(); werdeAnzeige(t[1], t[2]); return true; }
+  const f = /^#filmen-([a-z0-9]{16})-([a-z0-9]{20})-(\d{3,5})x(\d{3,5})$/.exec(location.hash);
+  if (f) {
+    history.replaceState(null, '', location.pathname);
+    bekannteForm = f[3] / f[4]; setzeRolle('start'); zeigeProbe(); starteKamera();
+    laptop?.schliesse(); laptop = null;
+    verbinde({ kennung: f[1], geheim: f[2], melde: () => {}, beiNachricht: () => {} })
+      .then(l => { laptop = l; if (schriftStand) setTimeout(() => laptop?.sende({ art: 'stand', stufe: 'fertig', ...schriftStand }), 1500); }, e => console.error(e));
+    return true;
+  }
+  return false;
 }
 addEventListener('hashchange', ausLink);
 setzeBereich(Object.hasOwn(GROESSE, einst.bereich) ? einst.bereich : 'absatz');
+const anmeldung = zurueckVonAnmeldung();          // räumt den Code sofort aus der Adresse
+zeigeKiLage();
 if (!ausLink()) { setzeRolle('start'); zeigeProbe(); }
 schleife();
+anmeldung.then(k => {
+  if (!k) return;
+  zugang.openrouter = k; einst.ki = 'kostenlos'; einst.merken = true; sichere(); zeigeKiLage();
+  melde('Angemeldet. Die kostenlose KI beantwortet jetzt deine Fragen.');
+}).catch(e => melde(e.message, 0));

@@ -30,24 +30,49 @@ export function umkehr(m) {
           d * h - e * g, b * g - a * h, a * e - b * d];
 }
 
-const abstand = (p, q, b, h) => Math.hypot((p.x - q.x) * b, (p.y - q.y) * h);
-/** Größe des Bildschirms in Kamerapixeln. */
-export function masse(ecken, b, h) {
-  const [o, r, u, l] = ecken;
+/** Kamerapixel je Bildschirmbreite (u) und Bildschirmhöhe (v) an einer Stelle. */
+function dichte(m, u, v, b, h) {
+  const e = 1e-3, p = punkt(m, u, v), q = punkt(m, u + e, v), r = punkt(m, u, v + e);
+  return { u: Math.hypot((q.x - p.x) * b, (q.y - p.y) * h) / e, v: Math.hypot((r.x - p.x) * b, (r.y - p.y) * h) / e };
+}
+/** Größe eines Ausschnitts im echten Seitenverhältnis, so fein wie an der schärfsten Stelle. */
+function zielgroesse(m, r, b, h, form) {
+  let s = 1;
+  for (const [u, v] of [[r.u0, r.v0], [r.u1, r.v0], [r.u1, r.v1], [r.u0, r.v1]]) {
+    const d = dichte(m, u, v, b, h); s = Math.max(s, d.v, d.u / form);
+  }
+  return { b: (r.u1 - r.u0) * form * s, h: (r.v1 - r.v0) * s };
+}
+
+const FORMEN = [4 / 3, 3 / 2, 16 / 10, 16 / 9, 21 / 9];
+/**
+ * Schätzt aus den vier Ecken das echte Seitenverhältnis und den Blickwinkel (0° = genau davor).
+ * Von der Seite gesehen ist das Bild gestaucht, ohne die Korrektur würden die Buchstaben zu schmal.
+ * Angenommen wird eine übliche Brennweite von 0,8 Bildbreiten.
+ */
+export function schaetze(ecken, qb, qh) {
+  const f = .8 * Math.max(qb, qh);
+  const [m1, m2, m4, m3] = ecken.map(p => [(p.x - .5) * qb / f, (p.y - .5) * qh / f, 1]);
+  const kreuz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const mal = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], lang = a => Math.sqrt(mal(a, a)) || 1e-9;
+  const k2 = mal(kreuz(m1, m4), m3) / (mal(kreuz(m2, m4), m3) || 1e-9), k3 = mal(kreuz(m1, m4), m2) / (mal(kreuz(m3, m4), m2) || 1e-9);
+  const quer = m2.map((w, i) => k2 * w - m1[i]), hoch = m3.map((w, i) => k3 * w - m1[i]);
+  const roh = lang(quer) / lang(hoch), lot = kreuz(quer, hoch), mitte = m1.map((w, i) => w + (quer[i] + hoch[i]) / 2);
+  const nah = FORMEN.reduce((a, w) => Math.abs(Math.log(w / roh)) < Math.abs(Math.log(a / roh)) ? w : a);
   return {
-    b: (abstand(o, r, b, h) + abstand(l, u, b, h)) / 2,
-    h: (abstand(o, l, b, h) + abstand(r, u, b, h)) / 2,
+    form: Math.abs(Math.log(nah / roh)) < .12 ? nah : Math.max(.3, Math.min(4, roh)),
+    winkel: Math.acos(Math.min(1, Math.abs(mal(lot, mitte)) / (lang(lot) * lang(mitte)))) * 180 / Math.PI,
   };
 }
 
 /** Kleines, schnelles Arbeitsbild des Bildschirms für die Zeigersuche. */
 export class Arbeitsbild {
   constructor(flaeche = 640 * 360) { this.flaeche = flaeche; this.kennung = ''; }
-  hole(quelle, qb, qh, ecken) {
-    const kb = Math.min(qb, qb >= qh ? 1280 : 720), kh = Math.round(qh * kb / qb);
-    const kennung = [kb, kh, ...ecken.flatMap(e => [e.x, e.y])].join();
-    if (kennung !== this.kennung) this.#plane(kennung, kb, kh, ecken);
-    this.ctx.drawImage(quelle, 0, 0, kb, kh);
+  hole(quelle, qb, qh, ecken, form = schaetze(ecken, qb, qh).form) {
+    const kennung = [qb, qh, form, ...ecken.flatMap(e => [e.x, e.y])].join();
+    if (kennung !== this.kennung) this.#plane(kennung, qb, qh, ecken, form);
+    const { x0, y0, sb, sh, kb, kh } = this.feld;
+    this.ctx.drawImage(quelle, x0, y0, sb, sh, 0, 0, kb, kh);
     const q = this.ctx.getImageData(0, 0, kb, kh).data, { lut, grau, farbe } = this;
     for (let i = 0, j = 0; i < lut.length; i++, j += 3) {
       const p = lut[i], r = q[p], g = q[p + 1], b = q[p + 2];
@@ -56,22 +81,31 @@ export class Arbeitsbild {
     }
     return this;
   }
-  #plane(kennung, kb, kh, ecken) {
-    const g = masse(ecken, kb, kh), f = Math.min(1, Math.sqrt(this.flaeche / (g.b * g.h || 1)));
-    this.b = Math.max(80, Math.round(g.b * f / 4) * 4);
-    this.h = Math.max(48, Math.round(g.h * f / 4) * 4);
-    const c = leinwand(kb, kh);
-    this.ctx = stift(c);
-    const m = matrix(ecken), n = this.b * this.h;
+  #plane(kennung, qb, qh, ecken, form) {
+    const m = matrix(ecken), feld = umrahme(ecken, qb, qh), f = Math.min(1, 1280 / Math.max(feld.sb, feld.sh));
+    const kb = Math.max(8, Math.round(feld.sb * f)), kh = Math.max(8, Math.round(feld.sh * f));
+    const ziel = zielgroesse(m, { u0: 0, v0: 0, u1: 1, v1: 1 }, qb, qh, form);
+    const flaeche = Math.min(this.flaeche, ziel.b * ziel.h);
+    this.b = Math.max(80, Math.round(Math.sqrt(flaeche * form) / 4) * 4);
+    this.h = Math.max(48, Math.round(Math.sqrt(flaeche / form) / 4) * 4);
+    this.feld = { ...feld, kb, kh };
+    this.ctx = stift(leinwand(kb, kh));
+    const n = this.b * this.h;
     this.lut = new Uint32Array(n); this.grau = new Uint8Array(n); this.farbe = new Uint8Array(n * 3);
     for (let y = 0, i = 0; y < this.h; y++) for (let x = 0; x < this.b; x++, i++) {
       const p = punkt(m, (x + .5) / this.b, (y + .5) / this.h);
-      const px = Math.max(0, Math.min(kb - 1, Math.floor(p.x * kb)));
-      const py = Math.max(0, Math.min(kh - 1, Math.floor(p.y * kh)));
+      const px = Math.max(0, Math.min(kb - 1, Math.floor((p.x * qb - feld.x0) / feld.sb * kb)));
+      const py = Math.max(0, Math.min(kh - 1, Math.floor((p.y * qh - feld.y0) / feld.sh * kh)));
       this.lut[i] = (py * kb + px) * 4;
     }
     this.kennung = kennung;
   }
+}
+/** Rechteck in Kamerapixeln, das die Punkte umschließt. */
+function umrahme(pkt, qb, qh) {
+  const x = pkt.map(p => p.x * qb), y = pkt.map(p => p.y * qh);
+  const x0 = Math.max(0, Math.min(qb - 2, Math.floor(Math.min(...x)) - 2)), y0 = Math.max(0, Math.min(qh - 2, Math.floor(Math.min(...y)) - 2));
+  return { x0, y0, sb: Math.max(2, Math.min(qb, Math.ceil(Math.max(...x)) + 2) - x0), sh: Math.max(2, Math.min(qh, Math.ceil(Math.max(...y)) + 2) - y0) };
 }
 
 /**
@@ -118,17 +152,11 @@ export function anLuecken({ grau, b, h }, r) {
 }
 
 /** Schneidet rect {u0,v0,u1,v1} gerade aus dem Kamerabild. */
-export function entzerre(quelle, qb, qh, ecken, r, maxKante = 1600) {
-  const m = matrix(ecken), g = masse(ecken, qb, qh);
-  const nb = g.b * (r.u1 - r.u0), nh = g.h * (r.v1 - r.v0);
-  const f = Math.min(1.8, maxKante / Math.max(nb, nh));
-  const b = Math.max(16, Math.round(nb * f)), h = Math.max(16, Math.round(nh * f));
-  const e = [punkt(m, r.u0, r.v0), punkt(m, r.u1, r.v0), punkt(m, r.u1, r.v1), punkt(m, r.u0, r.v1)];
-  const x0 = Math.max(0, Math.floor(Math.min(...e.map(p => p.x)) * qb) - 2);
-  const y0 = Math.max(0, Math.floor(Math.min(...e.map(p => p.y)) * qh) - 2);
-  const x1 = Math.min(qb, Math.ceil(Math.max(...e.map(p => p.x)) * qb) + 2);
-  const y1 = Math.min(qh, Math.ceil(Math.max(...e.map(p => p.y)) * qh) + 2);
-  const sb = Math.max(2, x1 - x0), sh = Math.max(2, y1 - y0);
+export function entzerre(quelle, qb, qh, ecken, r, maxKante = 1600, form = schaetze(ecken, qb, qh).form) {
+  const m = matrix(ecken), g = zielgroesse(m, r, qb, qh, form);
+  const f = Math.min(1.8, maxKante / Math.max(g.b, g.h));
+  const b = Math.max(16, Math.round(g.b * f)), h = Math.max(16, Math.round(g.h * f));
+  const { x0, y0, sb, sh } = umrahme([punkt(m, r.u0, r.v0), punkt(m, r.u1, r.v0), punkt(m, r.u1, r.v1), punkt(m, r.u0, r.v1)], qb, qh);
   const zc = stift(leinwand(sb, sh));
   zc.drawImage(quelle, x0, y0, sb, sh, 0, 0, sb, sh);
   const q = zc.getImageData(0, 0, sb, sh).data;
@@ -202,9 +230,20 @@ export function unterschied(a, b) {
   return s / a.length;
 }
 
+const flaecheVon = e => Math.abs(e.reduce((a, p, i) => { const q = e[(i + 1) % e.length]; return a + p.x * q.y - q.x * p.y; }, 0)) / 2;
+
+/** Ordnet vier Punkte: oben links, oben rechts, unten rechts, unten links. */
+function ordne(pkt) {
+  const mx = pkt.reduce((a, p) => a + p.x, 0) / 4, my = pkt.reduce((a, p) => a + p.y, 0) / 4;
+  const wx = Math.max(...pkt.map(p => Math.abs(p.x - mx))) || 1, wy = Math.max(...pkt.map(p => Math.abs(p.y - my))) || 1;
+  const r = [...pkt].sort((a, b) => Math.atan2((a.y - my) / wy, (a.x - mx) / wx) - Math.atan2((b.y - my) / wy, (b.x - mx) / wx));
+  const start = r.reduce((s, p, i) => (p.x - mx) / wx + (p.y - my) / wy < (r[s].x - mx) / wx + (r[s].y - my) / wy ? i : s, 0);
+  return [0, 1, 2, 3].map(i => r[(start + i) % 4]);
+}
+
 /** Sucht die größte helle Fläche und gibt ihre Ecken zurück, sonst null. */
 export function findeBildschirm(quelle, qb, qh) {
-  const b = qb >= qh ? 240 : Math.round(240 * qb / qh), h = Math.round(b * qh / qb), n = b * h;
+  const b = qb >= qh ? 320 : Math.round(320 * qb / qh), h = Math.round(b * qh / qb), n = b * h;
   const x = stift(leinwand(b, h));
   x.imageSmoothingQuality = 'high';
   x.drawImage(quelle, 0, 0, b, h);
@@ -218,33 +257,147 @@ export function findeBildschirm(quelle, qb, qh) {
     const z = (s / w - (summe - s) / (n - w)) ** 2 * w * (n - w);
     if (z > best) { best = z; schwelle = t; }
   }
-  const gesehen = new Uint8Array(n), stapel = new Int32Array(n);
-  let sieger = null;
-  for (let i = 0; i < n; i++) {
-    if (gesehen[i] || g[i] <= schwelle) continue;
-    let sp = 0, zahl = 0, o = [1e9, 0], r = [-1e9, 0], u = [-1e9, 0], l = [1e9, 0];
-    stapel[sp++] = i; gesehen[i] = 1;
+  const marke = new Uint16Array(n), stapel = new Int32Array(n);
+  let sieger = null, nr = 0;
+  for (let i = 0; i < n && nr < 65000; i++) {
+    if (marke[i] || g[i] <= schwelle) continue;
+    let sp = 0, zahl = 0; nr++;
+    stapel[sp++] = i; marke[i] = nr;
     while (sp) {
-      const p = stapel[--sp], px = p % b, py = (p - px) / b;
-      zahl++;
-      if (px + py < o[0]) o = [px + py, p];
-      if (px - py > r[0]) r = [px - py, p];
-      if (px + py > u[0]) u = [px + py, p];
-      if (px - py < l[0]) l = [px - py, p];
-      const nimm = q => { if (!gesehen[q] && g[q] > schwelle) { gesehen[q] = 1; stapel[sp++] = q; } };
+      const p = stapel[--sp], px = p % b, py = (p - px) / b; zahl++;
+      const nimm = q => { if (!marke[q] && g[q] > schwelle) { marke[q] = nr; stapel[sp++] = q; } };
       if (px > 0) nimm(p - 1);
       if (px < b - 1) nimm(p + 1);
       if (py > 0) nimm(p - b);
       if (py < h - 1) nimm(p + b);
     }
-    if (!sieger || zahl > sieger.zahl) sieger = { zahl, e: [o[1], r[1], u[1], l[1]] };
+    if (!sieger || zahl > sieger.zahl) sieger = { zahl, nr };
   }
-  if (!sieger) return null;
-  const rand = [[0, 0], [1, 0], [1, 1], [0, 1]];
-  const ecken = sieger.e.map((p, i) => ({ x: (p % b + rand[i][0]) / b, y: (Math.floor(p / b) + rand[i][1]) / h }));
-  const flaeche = Math.abs(ecken.reduce((a, p, i) => {
-    const q = ecken[(i + 1) % 4];
-    return a + p.x * q.y - q.x * p.y;
-  }, 0)) / 2;
-  return flaeche > .1 && sieger.zahl / n / flaeche > .6 ? ecken : null;
+  if (!sieger || sieger.zahl < n * .04) return null;
+  // Umriss: je Zeile der erste und letzte Punkt, davon die Hülle, davon das größte Viereck
+  const rand = [];
+  for (let y = 0; y < h; y++) {
+    let l = -1, r = -1;
+    for (let k = 0, i = y * b; k < b; k++, i++) if (marke[i] === sieger.nr) { if (l < 0) l = k; r = k; }
+    if (l >= 0) rand.push({ x: l, y }, { x: l, y: y + 1 }, { x: r + 1, y }, { x: r + 1, y: y + 1 });
+  }
+  const pkt = huelle(rand), ecken = groesstesViereck(pkt);
+  if (!ecken) return null;
+  const fl = flaecheVon(ecken);
+  if (fl < n * .1 || sieger.zahl / fl < .6 || fl / flaecheVon(pkt) < .86) return null;
+  return ordne(ecken.map(p => ({ x: p.x / b, y: p.y / h })));
+}
+function huelle(p) {
+  p = [...p].sort((a, b) => a.x - b.x || a.y - b.y);
+  const halb = liste => {
+    const k = [];
+    for (const q of liste) {
+      while (k.length > 1) {
+        const a = k.at(-2), c = k.at(-1);
+        if ((c.x - a.x) * (q.y - a.y) - (c.y - a.y) * (q.x - a.x) > 0) break;
+        k.pop();
+      }
+      k.push(q);
+    }
+    return k.slice(0, -1);
+  };
+  return [...halb(p), ...halb(p.reverse())];
+}
+function groesstesViereck(p) {
+  const n = p.length;
+  if (n < 4) return null;
+  let best = null, wert = 0;
+  for (let start = 0; start < 4; start++) {                            // mehrere Anfänge, damit es nicht hängen bleibt
+    const v = [0, 1, 2, 3].map(i => Math.floor((i + start / 4) * n / 4) % n);
+    for (let runde = 0, anders = true; anders && runde < 30; runde++) {
+      anders = false;
+      for (let i = 0; i < 4; i++) {
+        const a = p[v[(i + 3) % 4]], c = p[v[(i + 1) % 4]]; let weit = -1, bei = v[i];
+        for (let k = (v[(i + 3) % 4] + 1) % n; k !== v[(i + 1) % 4]; k = (k + 1) % n) {
+          const d = Math.abs((c.x - a.x) * (p[k].y - a.y) - (c.y - a.y) * (p[k].x - a.x));
+          if (d > weit) { weit = d; bei = k; }
+        }
+        if (bei !== v[i]) { v[i] = bei; anders = true; }
+      }
+    }
+    const e = v.map(i => p[i]), f = flaecheVon(e);
+    if (f > wert) { wert = f; best = e; }
+  }
+  return best;
+}
+
+/** Lage der vier Einrichtungsmarken: Mitte in Anteilen von Breite und Höhe, Kantenlänge in Anteilen der Höhe. */
+export const MARKEN = { a: .1, b: .15, s: .22 };
+
+/**
+ * Findet die vier Marken der Einrichtungsseite (ineinander liegende Quadrate) und rechnet daraus
+ * die Ecken des ganzen Bildschirms aus. Jede Gerade durch die Mitte einer Marke zeigt die Folge
+ * 1:1:3:1:1, auch bei schrägem Blick.
+ */
+export function findeMarken(quelle, qb, qh, maxKante = 1280) {
+  const f = Math.min(1, maxKante / Math.max(qb, qh)), b = Math.round(qb * f), h = Math.round(qh * f);
+  const x = stift(leinwand(b, h)); x.imageSmoothingQuality = 'high'; x.drawImage(quelle, 0, 0, b, h);
+  const d = x.getImageData(0, 0, b, h).data, sum = new Uint32Array((b + 1) * (h + 1)), g = new Uint8Array(b * h);
+  for (let y = 0, i = 0; y < h; y++) {
+    let zeile = 0;
+    for (let k = 0; k < b; k++, i++) {
+      g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8; zeile += g[i];
+      sum[(y + 1) * (b + 1) + k + 1] = sum[y * (b + 1) + k + 1] + zeile;
+    }
+  }
+  const r = Math.round(Math.max(b, h) / 14), dunkel = new Uint8Array(b * h);
+  for (let y = 0, i = 0; y < h; y++) {
+    const o = Math.max(0, y - r), u = Math.min(h, y + r + 1);
+    for (let k = 0; k < b; k++, i++) {
+      const l = Math.max(0, k - r), e = Math.min(b, k + r + 1);
+      const mittel = (sum[u * (b + 1) + e] - sum[o * (b + 1) + e] - sum[u * (b + 1) + l] + sum[o * (b + 1) + l]) / ((u - o) * (e - l));
+      dunkel[i] = g[i] < mittel * .86 ? 1 : 0;
+    }
+  }
+  const passt = l => {
+    const ganz = l[0] + l[1] + l[2] + l[3] + l[4], m = ganz / 7;
+    return m >= 1.1 && Math.abs(l[2] - 3 * m) < 1.5 * m + .7 && [0, 1, 3, 4].every(i => Math.abs(l[i] - m) < .62 * m + .7);
+  };
+  // Folge dunkel-hell-dunkel-hell-dunkel rund um eine Stelle, längs einer Zeile (schritt 1) oder Spalte (schritt b)
+  const miss = (px, py, quer) => {
+    const schritt = quer ? 1 : b, weit = quer ? b : h, ort = quer ? px : py, i0 = py * b + px;
+    if (!dunkel[i0]) return null;
+    const lauf = (von, richtung, art) => { let k = von; while (ort + k * richtung >= 0 && ort + k * richtung < weit && dunkel[i0 + k * richtung * schritt] === art) k++; return k; };
+    const a1 = lauf(1, -1, 1), a2 = lauf(a1, -1, 0), a3 = lauf(a2, -1, 1), c1 = lauf(1, 1, 1), c2 = lauf(c1, 1, 0), c3 = lauf(c2, 1, 1);
+    const l = [a3 - a2, a2 - a1, a1 + c1 - 1, c2 - c1, c3 - c2];
+    return passt(l) ? { mitte: ort + (c1 - a1) / 2, ganz: l[0] + l[1] + l[2] + l[3] + l[4] } : null;
+  };
+  const funde = [];
+  for (let y = 1; y < h - 1; y += 2) {
+    const l = [0, 0, 0, 0, 0]; let art = 0, n = 0;
+    for (let k = 0; k <= b; k++) {
+      const w = k < b ? dunkel[y * b + k] : 1 - art;
+      if (w === art) { n++; continue; }
+      l.shift(); l.push(n); n = 1;
+      const ende = art === 1; art = w;
+      if (!ende || !passt(l)) continue;
+      const cx = Math.round(k - l[4] - l[3] - l[2] / 2 - .5);
+      const s1 = miss(cx, y, false); if (!s1) continue;
+      const q1 = miss(cx, Math.round(s1.mitte), true); if (!q1) continue;
+      const s2 = miss(Math.round(q1.mitte), Math.round(s1.mitte), false); if (!s2) continue;
+      const px = q1.mitte + .5, py = s2.mitte + .5;
+      const alt = funde.find(q => Math.abs(q.x - px) < q1.ganz * .3 && Math.abs(q.y - py) < s2.ganz * .3);
+      if (alt) { alt.x += (px - alt.x) / ++alt.n; alt.y += (py - alt.y) / alt.n; alt.hoch = Math.max(alt.hoch, s2.ganz); }
+      else if (funde.length < 60) funde.push({ x: px, y: py, hoch: s2.ganz, n: 1 });
+    }
+  }
+  // Der QR-Code in der Mitte hat ähnliche, aber viel kleinere Muster
+  let gut = funde.filter(q => q.n >= 2);
+  const gross = Math.max(0, ...gut.map(q => q.hoch));
+  gut = gut.filter(q => q.hoch > gross * .38).sort((a, c) => c.n - a.n).slice(0, 10);
+  if (gut.length < 4) return null;
+  let best = null, wert = 0;
+  for (let i = 0; i < gut.length; i++) for (let j = i + 1; j < gut.length; j++) for (let k = j + 1; k < gut.length; k++) for (let m = k + 1; m < gut.length; m++) {
+    const e = ordne([gut[i], gut[j], gut[k], gut[m]]), fl = flaecheVon(e);
+    if (fl > wert) { wert = fl; best = e; }
+  }
+  if (wert < b * h * .015) return null;
+  const m = matrix(best.map(q => ({ x: q.x / b, y: q.y / h }))), { a, b: c } = MARKEN;
+  const u = a / (1 - 2 * a), v = c / (1 - 2 * c);
+  return [punkt(m, -u, -v), punkt(m, 1 + u, -v), punkt(m, 1 + u, 1 + v), punkt(m, -u, 1 + v)];
 }

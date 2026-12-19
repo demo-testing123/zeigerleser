@@ -4,9 +4,9 @@
 <script type="module">
 import * as B from './js/bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './js/zeiger.js';
-import { enthaeltFrage, aehnlich, saeubere } from './js/lesen.js';
-import { frage } from './js/claude.js';
-import { Szene, SEITEN, zeichneSeite, zeichneZeiger } from './js/szene.js';
+import { enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, SCHRIFTPROBE } from './js/lesen.js';
+import { frage } from './js/ki.js';
+import { Szene, SEITEN, zeichneSeite, zeichneZeiger, zeichneMarkenseite, schraegeEcken, Film } from './js/szene.js';
 
 const erg = [];
 const pruefe = (name, gut, mehr = '') => {
@@ -130,6 +130,45 @@ await pause();
   pruefe('Grau taugt nicht als Zeigerfarbe, Magenta schon', !farbeTaugt([200, 200, 205]) && farbeTaugt(magenta));
 }
 
+// --- Blick von der Seite
+{
+  const s = B.leinwand(1600, 1000), x = B.stift(s), form = 1.6, weit = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, (p.y - b[i].y) * 9 / 16)));
+  for (const [winkel, hoch] of [[0, 0], [35, 8], [-50, 12], [62, 10], [70, 5]]) {
+    const wahr = schraegeEcken({ winkel, hoch, form }), film = new Film(wahr.ecken, 1920, 1080, 1600, 1000);
+    zeichneMarkenseite(x, 1600, 1000);
+    const bild = film.nimm(s, { rauschen: 5, unschaerfe: .7 });
+    const t0 = performance.now(), e = B.findeMarken(bild, 1920, 1080), ms = performance.now() - t0;
+    const g = e && B.schaetze(e, 1920, 1080);
+    pruefe(`Marken bei ${wahr.winkel.toFixed(0)}° Blickwinkel: Ecken stimmen`, e && weit(e, wahr.ecken) < .006, e ? `${(weit(e, wahr.ecken) * 100).toFixed(2)} % daneben, ${ms.toFixed(0)} ms` : 'nicht gefunden');
+    pruefe('… Seitenverhältnis und Winkel stimmen', g && Math.abs(Math.log(g.form / form)) < .13 && Math.abs(g.winkel - wahr.winkel) < 6, g ? `${g.form.toFixed(2)} statt 1.60, ${g.winkel.toFixed(0)}°` : '');
+    await pause();
+  }
+  const wahr = schraegeEcken({ winkel: 50, hoch: 10, form }), film = new Film(wahr.ecken, 1920, 1080, 1600, 1000);
+  zeichneMarkenseite(x, 1600, 1000, { ohne: 2 });
+  pruefe('Verdeckte Marke: nichts melden statt falscher Ecken', !B.findeMarken(film.nimm(s, { rauschen: 5 }), 1920, 1080));
+  x.setTransform(1, 0, 0, 1000 / 900, 0, 0); zeichneSeite(x, SEITEN[0]); x.setTransform(1, 0, 0, 1, 0, 0);
+  const normal = film.nimm(s, { rauschen: 5 });
+  pruefe('Normale Seite wird nicht für Marken gehalten', !B.findeMarken(normal, 1920, 1080));
+  const h = B.findeBildschirm(normal, 1920, 1080);
+  pruefe('Schräger Bildschirm wird auch ohne Marken gefunden', h && weit(h, wahr.ecken) < .012, h ? `${(weit(h, wahr.ecken) * 100).toFixed(2)} % daneben` : 'nicht gefunden');
+  await pause();
+  for (const winkel of [45, 62]) {
+    const w = schraegeEcken({ winkel, hoch: 8, form }), f = new Film(w.ecken, 1280, 720, 1600, 1000), arbeit = new B.Arbeitsbild(); let finder, e;
+    const weg = gleite([300, 800], [1250, 330], 6, 30);
+    for (let i = 0; i < 46; i++) {
+      x.setTransform(1, 0, 0, 1000 / 900, 0, 0); zeichneSeite(x, SEITEN[0]); x.setTransform(1, 0, 0, 1, 0, 0);
+      zeichneZeiger(x, ...weg(i), 1.25);
+      const a = arbeit.hole(f.nimm(s, { rauschen: 4 }), 1280, 720, w.ecken, form);
+      finder ??= new BewegungsFinder(a.b, a.h); e = finder.schritt(a.grau, i * 70, a.farbe);
+    }
+    const soll = [(1250 + 6) / 1600, (330 + 11) / 1000], ab = e.x == null ? 1 : Math.hypot(e.x - soll[0], (e.y - soll[1]) / form);
+    pruefe(`Zeiger bei ${w.winkel.toFixed(0)}° verfolgt, ferne Bildschirmseite, Kamera nur 720p`, ab < .02, e.x == null ? 'nicht gefunden' : proz(ab));
+    await pause();
+  }
+  pruefe('Schriftprobe: kleinste gelesene Größe', kleinsteSchrift('Regenbogen Fahradkette xx', SCHRIFTPROBE.links.worte) === 20 && kleinsteSchrift('nichts', SCHRIFTPROBE.links.worte) === 99);
+  pruefe('Einrichtung sagt, welche Seite hakt', /rechte Seite/.test(einrichtungsText({ links: 15, rechts: 28 })) && /^Fertig/.test(einrichtungsText({ links: 15, rechts: 20 })));
+}
+
 // --- Text
 pruefe('Fragen werden erkannt', ['Welcher Planet ist der Sonne am nächsten?', '3. Berechne den Flächeninhalt', 'Frage 4: Nenne zwei Beispiele', 'What is the capital of France?'].every(enthaeltFrage));
 pruefe('Normaler Text ist keine Frage', ['Das Wetter wird morgen schön.', 'Willkommen auf der Startseite', 'Wasser kocht bei 100 Grad.'].every(t => !enthaeltFrage(t)));
@@ -162,7 +201,24 @@ try {
   pruefe('Claude: falscher Schlüssel wird verständlich gemeldet', /Schlüssel stimmt nicht/.test(falsch), falsch);
   const nein = await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => new Response(sse('claude-haiku-5-5', 'refusal'), { headers: { 'content-type': 'text/event-stream' } }) }).catch(e => e.message);
   pruefe('Claude: Ablehnung wird gemeldet', /abgelehnt/.test(nein));
-} catch (e) { pruefe('Claude-Anbindung', false, e.stack); }
+
+  // Offene KI über OpenRouter, ebenfalls nachgebaut
+  const teile = [': OPENROUTER PROCESSING\n\n', 'data: {"model":"google/gemma-4-31b-it:free","choices":[{"delta":{"content":"b) Mer"}}]}\n\nda', 'ta: {"choices":[{"delta":{"content":"kur – nächster"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'];
+  const offen = [], strom = () => new Response(new ReadableStream({ start(c) { teile.forEach(t => c.enqueue(new TextEncoder().encode(t))); c.close(); } }));
+  const abrufOffen = async (url, o) => { offen.push({ url, kopf: o.headers, leib: JSON.parse(o.body) }); return strom(); };
+  const l2 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet?', x: .5, y: .4 };
+  const b = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, abruf: abrufOffen });
+  const a1 = offen[0].leib;
+  pruefe('Offene KI: Antwort aus zerteiltem Strom, Modellname, keine Kosten', b.text === 'b) Merkur – nächster' && b.von === 'gemma-4-31b-it' && b.dollar === 0, b.text);
+  pruefe('Offene KI: nur kostenlose Modelle werden angefragt', a1.models.length === 3 && a1.models.every(m => /:free$|^openrouter\/free$/.test(m)) && !a1.model);
+  pruefe('Offene KI: Bild und Text gehen mit', a1.messages[0].role === 'system' && a1.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,/9j/'.slice(0, 23)));
+  await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, eigene: 'Und warum?', abruf: abrufOffen });
+  pruefe('Offene KI: Rückfrage hängt am Gespräch', offen[1].leib.messages.length === 4 && offen[1].leib.messages[3].content === 'Und warum?');
+  await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung: l2, abruf });
+  pruefe('Wechsel zu Claude beginnt ein neues Gespräch mit Bild', rufe.at(-1).leib.messages.length === 1 && rufe.at(-1).leib.messages[0].content[0].type === 'image');
+  const meldung = (nr, text) => frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => new Response(JSON.stringify({ error: { code: nr, message: text } }), { status: nr }) }).catch(e => e.message);
+  pruefe('Offene KI: Tagesgrenze, Überlastung und Abmeldung verständlich', /für heute/.test(await meldung(429, 'Rate limit exceeded: free-models-per-day')) && /überlastet/.test(await meldung(429, 'upstream')) && /neu anmelden/.test(await meldung(401, '')));
+} catch (e) { pruefe('KI-Anbindung', false, e.stack); }
 
 document.getElementById('summe').textContent = `${erg.filter(Boolean).length} von ${erg.length} Prüfungen bestanden`;
 document.title = `${erg.filter(Boolean).length}/${erg.length}`;

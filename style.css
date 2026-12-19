@@ -58,8 +58,8 @@ h2 { font-size: 26px; line-height: 1.15 }
 .wahl { display: grid; gap: 3px; text-align: left; padding: 14px 16px; background: var(--flaeche); font-weight: 400 }
 .wahl b { font-size: 19px; line-height: 1.25 }
 .wahl span { color: var(--leise); font-size: 16px; line-height: 1.4 }
-#b-kamera { background: var(--zettel); color: var(--tusche); border-color: var(--tusche) }
-#b-kamera span { color: #3c4a3a }
+.wahl.erste { background: var(--zettel); color: var(--tusche); border-color: var(--tusche) }
+.wahl.erste span { color: #3c4a3a }
 #leer { padding: 18px 0; color: var(--leise); text-align: center }
 #liste { display: grid; gap: 22px }
 article { display: grid; gap: 12px; padding-bottom: 22px; border-bottom: 2px solid var(--linie) }
@@ -96,3 +96,18 @@ input[type=range] { width: 100%; min-height: 40px; accent-color: var(--tisch) }
   article { animation: herein .25s ease-out }
   @keyframes herein { from { opacity: 0; transform: translateY(-8px) } }
 }
+
+/* Einrichtungsseite am Laptop. Lage und Größe der Marken müssen zu MARKEN in js/bild.js passen. */
+#einrichten { position: fixed; inset: 0; z-index: 5; background: #fff; color: #10201f; color-scheme: only light; overflow: hidden }
+#einrichten > svg { position: absolute; width: 22vh; height: 22vh; transform: translate(-50%, -50%) }
+#einrichten .mitte { position: absolute; left: 30%; right: 30%; top: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.6vh; text-align: center }
+#einrichten .mitte p { font-size: clamp(14px, 2.4vh, 18px); line-height: 1.4 }
+#e-qr svg { display: block; width: min(38vh, 34vw) }
+#e-stand { font-weight: 700; padding: 6px 12px; background: var(--zettel); border: 1.5px solid #10201f; border-radius: 4px }
+.probe { position: absolute; top: 36%; font-family: "Segoe UI", Roboto, sans-serif; white-space: nowrap }
+.probe.links { left: 4% }
+.probe.rechts { left: 75% }
+.probe div { line-height: 1.9 }
+
+.feld { display: grid; gap: 10px }
+#ki-lage { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; color: var(--leise); font-size: 16px }

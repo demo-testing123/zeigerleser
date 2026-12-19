@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Zeigerleser</title>
-<meta name="description" content="Liest mit der Kamera, worauf der Mauszeiger auf einem anderen Bildschirm steht, und fragt auf Wunsch Claude.">
+<meta name="description" content="Liest mit der Kamera, worauf der Mauszeiger auf einem anderen Bildschirm steht, und beantwortet auf Wunsch Fragen mit einer KI.">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https://api.anthropic.com https://cdn.jsdelivr.net https://0.peerjs.com wss://0.peerjs.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https://openrouter.ai https://api.anthropic.com https://cdn.jsdelivr.net https://0.peerjs.com wss://0.peerjs.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; form-action 'none'; base-uri 'none'">
 <meta name="theme-color" content="#007c7a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="bilder/zeichen.svg" type="image/svg+xml">
@@ -54,25 +54,46 @@
   <section id="seite">
     <div id="anfang">
       <h2>Was macht dieses Gerät?</h2>
-      <button id="b-kamera" class="wahl"><b>Es filmt den anderen Bildschirm</b><span>Stell es ruhig davor. Text und Antworten erscheinen hier oder auf einem gekoppelten Handy.</span></button>
+      <button id="b-laptop" class="wahl"><b>Es soll gelesen werden</b><span>Für den Laptop: Er zeigt kurz vier Marken und einen QR-Code. Damit richtet sich das Handy ein, auch schräg von der Seite.</span></button>
+      <button id="b-kamera" class="wahl"><b>Es filmt den anderen Bildschirm</b><span>Für das Handy, auch schräg von der Seite. Text und Antworten erscheinen hier oder auf einem gekoppelten Gerät.</span></button>
       <button id="b-anzeige" class="wahl"><b>Es zeigt die Antworten</b><span>Scanne dazu den QR-Code vom filmenden Gerät mit der normalen Kamera-App.</span></button>
       <button id="b-probe" class="wahl"><b>Probelauf ohne Kamera</b><span>Liest den nachgestellten Monitor aus der Vorführung.</span></button>
+      <p id="ki-lage"><span></span> <button id="b-ki">Einrichten</button></p>
     </div>
     <div id="leer" hidden><p></p></div>
     <div id="liste" aria-live="polite"></div>
   </section>
 </main>
 
+<section id="einrichten" aria-labelledby="t-einrichten" hidden>
+  <div class="probe links" aria-hidden="true"></div>
+  <div class="probe rechts" aria-hidden="true"></div>
+  <div class="mitte">
+    <h2 id="t-einrichten">Handy einrichten</h2>
+    <div id="e-qr"></div>
+    <p>Scanne den Code mit dem Handy und stell es dann schräg daneben. Es muss alle vier Marken sehen.</p>
+    <p id="e-stand" role="status">Wartet auf das Handy …</p>
+    <button id="b-efertig" class="haupt">Schließen</button>
+  </div>
+</section>
+
 <dialog id="d-einst" aria-labelledby="t-einst">
   <form method="dialog">
     <h2 id="t-einst">Einstellungen</h2>
-    <h3>Claude</h3>
-    <label for="schluessel">API-Schlüssel</label>
-    <input id="schluessel" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
-    <p class="klein">Anlegen in der <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>. Das läuft getrennt vom claude.ai-Abo und wird nach Verbrauch abgerechnet. Setz dort am besten ein Ausgabenlimit. Der Schlüssel bleibt in diesem Browser und geht nur an Anthropic.</p>
-    <label class="haken"><input id="merken" type="checkbox"><span>Auf diesem Gerät merken</span></label>
+    <h3>KI für die Antworten</h3>
     <label for="modell">Modell</label>
     <select id="modell"></select>
+    <div id="f-openrouter" class="feld">
+      <p id="or-stand"></p>
+      <div class="reihe"><button type="button" id="b-anmelden" class="haupt">Kostenlos bei OpenRouter anmelden</button><button type="button" id="b-abmelden">Abmelden</button></div>
+      <p class="klein">Kostenlos sind bis zu 50 Fragen am Tag. Die Anbieter kostenloser Modelle dürfen Anfragen unter Umständen speichern und zum Training nutzen. Schick also nichts Privates.</p>
+    </div>
+    <div id="f-claude" class="feld">
+    <label for="schluessel">Claude-API-Schlüssel</label>
+    <input id="schluessel" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+    <p class="klein">Anlegen in der <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>. Das läuft getrennt vom claude.ai-Abo und wird nach Verbrauch abgerechnet. Setz dort am besten ein Ausgabenlimit. Der Schlüssel bleibt in diesem Browser und geht nur an Anthropic.</p>
+    </div>
+    <label class="haken"><input id="merken" type="checkbox"><span>Zugang auf diesem Gerät merken</span></label>
     <label for="auto">Von selbst fragen</label>
     <select id="auto">
       <option value="frage">Wenn eine Frage oder Aufgabe dasteht</option>
@@ -102,7 +123,7 @@
   <form method="dialog">
     <h2 id="t-koppeln">Handy koppeln</h2>
     <div id="qr"></div>
-    <p>Scanne den Code mit der Kamera-App des Handys. Texte, Ausschnitte und Antworten erscheinen dann dort. Den Claude-Schlüssel trägst du auf dem Handy ein.</p>
+    <p>Scanne den Code mit der Kamera-App des Handys. Texte, Ausschnitte und Antworten erscheinen dann dort. Die KI richtest du auf dem Handy ein.</p>
     <p class="klein">Die Daten gehen verschlüsselt von Gerät zu Gerät. Ein Vermittlungsdienst (PeerJS) stellt den Kontakt her und leitet verschlüsselt weiter, falls das Netz keine direkte Verbindung zulässt. Wer den Code hat, kann mitlesen.</p>
     <p id="koppelstand" role="status"></p>
     <div class="reihe"><button type="button" id="b-link">Link kopieren</button><button class="haupt">Fertig</button></div>
@@ -113,11 +134,11 @@
 
 <template id="karte">
   <article>
-    <header><time></time><span class="guete"></span></header>
+    <header><time></time><span class="von"></span><span class="guete"></span></header>
     <p class="antwort" hidden></p>
     <p class="hinweis" hidden></p>
     <div class="gelesen"><button class="bild" aria-label="Ausschnitt vergrößern"><img alt=""></button><p class="text"></p></div>
-    <div class="reihe"><button class="fragen">Claude fragen</button><button class="teilen">An Claude-App teilen</button><button class="kopie">Kopieren</button></div>
+    <div class="reihe"><button class="fragen">KI fragen</button><button class="teilen">An Claude-App teilen</button><button class="kopie">Kopieren</button></div>
     <form class="eigene"><input type="text" aria-label="Eigene Frage zum Ausschnitt" placeholder="Eigene Frage dazu"><button>Senden</button></form>
   </article>
 </template>
