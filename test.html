@@ -5,8 +5,9 @@
 import * as B from './js/bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './js/zeiger.js';
 import { Zeigerfrei } from './js/zeigerfrei.js';
-import { lies, bereite, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, SCHRIFTPROBE } from './js/lesen.js';
-import { frage, STUFEN } from './js/ki.js';
+import { Schaerfste } from './js/scharf.js';
+import { lies, liesEntschaerft, bereite, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, SCHRIFTPROBE } from './js/lesen.js';
+import { frage, frageHelfer, STUFEN } from './js/ki.js';
 import { Szene, SEITEN, zeichneSeite, zeichneZeiger, zeichneMarkenseite, schraegeEcken, Film } from './js/szene.js';
 
 const erg = [];
@@ -213,6 +214,22 @@ try {
   const e = await bereite(), t0 = performance.now(), a = await lies(B.entzerre(k, 1920, 1080, w.ecken, r, 1250, form));
   pruefe('PP-OCR läuft in diesem Browser', e.name === 'paddle', e.name);
   pruefe('Dunkles, verrauschtes Bild wird richtig gelesen', aehnlich(a.text, soll) > .7 && a.guete > 80, `${(performance.now() - t0).toFixed(0)} ms, Güte ${a.guete}: ${a.text.replace(/\n/g, ' / ').slice(0, 120)}`);
+
+  pruefe('Verklebte Antworten werden getrennt, normale Klammern nicht', saeubere('a) sechsb) achtc) zehn') === 'a) sechs b) acht c) zehn' && saeubere('Siehe Tabelle (Teil b) und Bild') === 'Siehe Tabelle (Teil b) und Bild' && saeubere('a) zwei (siehe Teil b)') === 'a) zwei (siehe Teil b)', saeubere('a) sechsb) achtc) zehn'));
+  // Wackeln und Autofokus: acht Aufnahmen, jede anders unscharf, die Hand verrutscht dabei etwas
+  const nimm = (weich, dx = 0) => { const z = B.leinwand(1920, 1080), zx = B.stift(z); zx.filter = `blur(${weich}px)`; zx.drawImage(film.bild, dx, 0); zx.filter = 'none'; return z; };
+  const klein = ['Welche Gase verursachen den Treibhauseffekt am stärksten?', 'a) Stickstoff und Sauerstoff', 'b) Kohlendioxid und Methan', 'c) Helium und Argon'], sollKlein = klein.join(' ');
+  x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#fff'; x.fillRect(0, 0, 1600, 900); x.fillStyle = '#26302e'; x.font = '18px "Segoe UI", Roboto, sans-serif'; klein.forEach((z, i) => x.fillText(z, 300, 220 + i * 33));
+  film.nimm(s); const feld = { u0: -.02, v0: 0, u1: 1.02, v1: .65 }, ort = { u: .3, v: .3 }, stelle = { x: .3, y: .3, versatz: { x: 0, y: 0 } };
+  const sammle = reihe => { const f = new Schaerfste(); reihe.forEach((weich, i) => { f.fange(nimm(weich, i % 3 * .5), 1920, 1080, w.ecken, feld, ort, i * 70); f.behalte(stelle); }); return f; };
+  const schneide = q => B.entzerre(q.bild, q.bild.width, q.bild.height, q.ecken, r, 1250, form);
+  const f1 = sammle([3.2, 2.6, 1.9, .8, 1.4, 2.1, 2.9, 3.3]), gut = f1.nimm(w.ecken, r, stelle, 560);
+  pruefe('Von acht Aufnahmen bleiben die vier schärfsten, die beste zuerst', gut.length === 4 && gut[0].t === 210 && gut[1].t === 280, gut.map(q => q.t / 70 + 1).join());
+  const b1 = await lies(schneide(gut[0])), b0 = await lies(B.entzerre(nimm(3.3), 1920, 1080, w.ecken, r, 1250, form));
+  pruefe('… und die beste ist lesbar, obwohl die letzte es nicht ist', aehnlich(b1.text, sollKlein) > .8 && b1.guete > 85 && b0.guete < 80, `Güte ${b1.guete} statt ${b0.guete}`);
+  pruefe('… alte, fremde und anderswo aufgenommene Bilder zählen nicht', !sammle([1, 1]).nimm(w.ecken, r, stelle, 9000).length && !sammle([1, 1]).nimm([...w.ecken], r, stelle, 200).length && !sammle([1, 1]).nimm(w.ecken, r, { ...stelle, x: .5 }, 200).length && !sammle([1, 1]).nimm(w.ecken, { ...r, v1: .9 }, stelle, 200).length);
+  const matt = sammle([2, 2, 2, 2]).nimm(w.ecken, r, stelle, 300).map(schneide), b2 = await lies(matt[0]), t1 = performance.now(), b3 = await liesEntschaerft(matt);
+  pruefe('Gleichmäßig unscharf: Entschärfen hilft', b3.guete > b2.guete + 3 && aehnlich(b3.text, sollKlein) > aehnlich(b2.text, sollKlein), `Güte ${b2.guete} → ${b3.guete}, ${(performance.now() - t1).toFixed(0)} ms: ${b3.text.replace(/\n/g, ' / ').slice(0, 110)}`);
 } catch (e) { pruefe('Texterkennung', false, e.stack); }
 
 // --- Leere Stellen
@@ -290,6 +307,16 @@ try {
     pruefe('… unsicher Gelesenes geht nur an Modelle, die das Bild sehen', unsicher.length === 3 && unsicher.every(m => STUFEN.find(s => s.modelle.includes(m)).bild));
     ohnePause(); const weniger = []; await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { ...l3, gespraech: null }, ...ohneNetz, modelle: async () => new Set(['google/gemma-4-26b-a4b-it:free']), abruf: async (u, o) => { weniger.push(JSON.parse(o.body).models); return strom(); } });
     pruefe('… abgeschaffte Modelle werden nicht mehr gefragt', weniger[0].join() === 'google/gemma-4-26b-a4b-it:free');
+  }
+  {
+    ohnePause(); let n = 0; const l4 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet ist der Sonne am nächsten?', guete: 95, x: .5, y: .5 };
+    const f = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l4, knapp: true, ...ohneNetz, abruf: async () => { n++; return fehlschlag(503); } }).catch(e => e.message);
+    pruefe('Mit Claude als Ersatz gibt die kostenlose KI nach zwei Ausfällen auf', n === 2 && /überlastet/.test(f), `${n} Anfragen`);
+    let weg; const gezeigt = [], antwort = z => async (u, o) => { weg = { u, ...JSON.parse(o.body) }; return new Response(z.map(d => JSON.stringify(d) + '\n').join('')); };
+    const c = await frageHelfer({ lesung: l4, eigene: 'Und warum?', bisher: 'Merkur', beiText: x => gezeigt.push(x), abruf: antwort([{ mehr: 'b) ' }, { mehr: 'Merkur' }, { fertig: 'b) Merkur' }]) });
+    pruefe('Claude am Laptop: Bild, Text und Rückfrage gehen nur an diesen Rechner, Antwort kommt laufend', weg.u === 'http://127.0.0.1:8779/frage' && weg.bild === '/9j/' && /Welcher Planet/.test(weg.text) && /Und warum\?/.test(weg.text) && /Merkur/.test(weg.text) && weg.rolle.length > 200 && c.text === 'b) Merkur' && gezeigt.join('|') === 'b) |b) Merkur');
+    const schlecht = async z => frageHelfer({ lesung: l4, abruf: z }).catch(e => e.message);
+    pruefe('… abgemeldet, abgebrochen und nicht gestartet sind verständlich', /claude auth login/.test(await schlecht(antwort([{ fehler: 'abgemeldet' }]))) && /abgebrochen/.test(await schlecht(antwort([{ mehr: 'Halb' }]))) && /Läuft er noch/.test(await schlecht(async () => { throw new TypeError('Failed to fetch'); })));
   }
   const tag = {};
   pruefe('Offene KI: Tagesgrenze, Überlastung und Abmeldung verständlich', /für heute/.test(await meldung(429, 'Rate limit exceeded: free-models-per-day', tag)) && tag.n === 1 && /überlastet/.test(await meldung(429, 'upstream')) && /neu anmelden/.test(await meldung(401, '')) && /Privacy/.test(await meldung(404, 'No endpoints found')));

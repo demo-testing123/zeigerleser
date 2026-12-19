@@ -6,7 +6,7 @@
 <title>Zeigerleser</title>
 <meta name="description" content="Liest mit der Kamera, worauf der Mauszeiger auf einem anderen Bildschirm steht, und beantwortet auf Wunsch Fragen mit einer KI.">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https://openrouter.ai https://api.anthropic.com https://cdn.jsdelivr.net https://0.peerjs.com wss://0.peerjs.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https://openrouter.ai https://api.anthropic.com https://cdn.jsdelivr.net http://127.0.0.1:8779 https://0.peerjs.com wss://0.peerjs.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; form-action 'none'; base-uri 'none'">
 <meta name="theme-color" content="#007c7a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="bilder/zeichen.svg" type="image/svg+xml">
@@ -61,6 +61,18 @@
       <button id="b-anzeige" class="wahl"><b>Es zeigt die Antworten</b><span>Scanne dazu den QR-Code vom filmenden Gerät mit der normalen Kamera-App.</span></button>
       <button id="b-probe" class="wahl"><b>Probelauf ohne Kamera</b><span>Liest den nachgestellten Monitor aus der Vorführung.</span></button>
       <p id="ki-lage"><span></span> <button id="b-ki">Einrichten</button></p>
+    </div>
+    <div id="laptopfeld">
+      <dl id="schritte">
+        <div data-schritt="handy"><dt>Handy</dt><dd></dd></div>
+        <div data-schritt="lesen"><dt>Lesen</dt><dd></dd></div>
+        <div data-schritt="ki"><dt>KI-Prüfung</dt><dd></dd></div>
+      </dl>
+      <label class="haken"><input id="mehr" type="checkbox"><span>Auch Bild und gelesenen Text zeigen</span></label>
+      <div class="ersatz">
+        <p id="helfer-lage" role="status">Ersatz bei Überlastung: Claude auf diesem Rechner</p><button id="b-helfer">Einschalten</button>
+        <p id="helfer-hilfe" class="klein" hidden>Starte „Claude-Helfer.cmd“ aus dem <a href="https://github.com/demo-testing123/zeigerleser/tree/main/helfer" target="_blank" rel="noopener noreferrer">Ordner helfer</a> (Windows, mit installiertem Claude Code). Fragt der Browser nach dem Zugriff auf diesen Rechner, erlaube ihn. <button id="b-nochmal">Noch einmal suchen</button></p>
+      </div>
     </div>
     <div id="leer" hidden><p></p></div>
     <div id="liste" aria-live="polite"></div>
@@ -137,6 +149,7 @@
 <template id="karte">
   <article>
     <header><time></time><span class="von"></span><span class="guete"></span></header>
+    <p class="worum"></p>
     <p class="antwort" hidden></p>
     <p class="hinweis" hidden></p>
     <div class="gelesen"><button class="bild" aria-label="Ausschnitt vergrößern"><img alt=""></button><p class="text"></p></div>

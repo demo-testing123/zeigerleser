@@ -100,11 +100,64 @@ async function lies(bild, ganz) {
   return { text: zeilen.map(z => z.sort((a, c) => a.x0 - c.x0).map(f => f.text).join(' ')).join('\n'), guete: n ? Math.round(summe / n * 100) : 0 };
 }
 
+/** Weichzeichnen mit dem Kern k (Mitte zuerst). q und z dürfen dasselbe Feld sein. */
+function weich(q, z, t, b, h, k) {
+  const r = k.length - 1, reihe = new Float32Array(b + 2 * r), s = new Float32Array(b);
+  for (let y = 0, o = 0; y < h; y++, o += b) {
+    reihe.set(q.subarray(o, o + b), r); reihe.fill(q[o], 0, r); reihe.fill(q[o + b - 1], b + r);
+    for (let x = 0; x < b; x++) { let v = reihe[x + r] * k[0]; for (let i = 1; i <= r; i++) v += k[i] * (reihe[x + r - i] + reihe[x + r + i]); t[o + x] = v; }
+  }
+  for (let y = 0, o = 0; y < h; y++, o += b) {
+    for (let x = 0; x < b; x++) s[x] = t[o + x] * k[0];
+    for (let i = 1; i <= r; i++) { const f = k[i], u = Math.max(0, y - i) * b, v = Math.min(h - 1, y + i) * b; for (let x = 0; x < b; x++) s[x] += f * (t[u + x] + t[v + x]); }
+    z.set(s, o);
+  }
+}
+/** Um wie viele Pixel liegt b neben a? Ein Wert fürs ganze Bild, aus den Helligkeitsverläufen (Lucas-Kanade). */
+function verschiebung(a, c, b, h) {
+  let X = 0, Y = 0;
+  for (let runde = 0; runde < 3; runde++) {
+    const ix = Math.round(X), iy = Math.round(Y); let xx = 0, yy = 0, xy = 0, xt = 0, yt = 0;
+    for (let y = 8; y < h - 8; y += 2) for (let x = 8; x < b - 8; x += 2) {
+      const i = y * b + x, gx = (a[i + 1] - a[i - 1]) / 2, gy = (a[i + b] - a[i - b]) / 2, d = a[i] - c[(y - iy) * b + x - ix];
+      xx += gx * gx; yy += gy * gy; xy += gx * gy; xt += gx * d; yt += gy * d;
+    }
+    const det = xx * yy - xy * xy; if (det < 1) break;
+    X = ix - (xt * yy - yt * xy) / det; Y = iy - (yt * xx - xt * xy) / det;
+    if (Math.hypot(X, Y) > 6) return null;                             // passt nicht zusammen
+  }
+  return { x: X, y: Y };
+}
+/** Unscharf, obwohl es die schärfsten Aufnahmen sind: ausrichten, mitteln (gegen das Rauschen) und die Unschärfe herausrechnen (Richardson-Lucy). */
+function entschaerfe(bilder) {
+  const { width: b, height: h } = bilder[0], n = b * h, flaeche = new OffscreenCanvas(b, h), x = flaeche.getContext('2d', { willReadFrequently: true });
+  const grau = (bild, v) => { x.drawImage(bild, v.x, v.y, b, h); const d = x.getImageData(0, 0, b, h).data, g = new Float32Array(n); for (let i = 0; i < n; i++) g[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) / 256 + 4; return g; };
+  const erste = grau(bilder[0], { x: 0, y: 0 }), y = erste.slice(); let zahl = 1;
+  for (const bild of bilder.slice(1)) {
+    const v = verschiebung(erste, grau(bild, { x: 0, y: 0 }), b, h); if (!v) continue;
+    x.drawImage(bilder[0], 0, 0); const g = grau(bild, v); for (let i = 0; i < n; i++) y[i] += g[i]; zahl++;
+  }
+  for (let i = 0; i < n; i++) y[i] /= zahl;
+  const k = Float32Array.from({ length: 8 }, (_, i) => Math.exp(-i * i / 12.5)), summe = k.reduce((s, w, i) => s + (i ? 2 * w : w), 0); k.forEach((w, i) => { k[i] = w / summe; });   // Sigma 2,5
+  const e = y.slice(), v = new Float32Array(n), t = new Float32Array(n);
+  for (let s = 0; s < 15; s++) {
+    weich(e, v, t, b, h, k); for (let i = 0; i < n; i++) v[i] = y[i] / v[i];
+    weich(v, v, t, b, h, k); for (let i = 0; i < n; i++) e[i] *= v[i];
+  }
+  const aus = x.createImageData(b, h); for (let i = 0; i < n; i++) { aus.data[i * 4] = aus.data[i * 4 + 1] = aus.data[i * 4 + 2] = e[i] - 4; aus.data[i * 4 + 3] = 255; }
+  x.putImageData(aus, 0, 0);
+  return flaeche;
+}
+
 let kette = Promise.resolve();
 onmessage = ({ data: d }) => {
   kette = kette.then(async () => {
     try {
-      if (d.art === 'start') { await starte(); postMessage({ nr: d.nr }); } else { postMessage({ nr: d.nr, ...await lies(d.bild, d.ganz) }); d.bild.close(); }
+      if (d.art === 'start') { await starte(); postMessage({ nr: d.nr }); } else if (d.art === 'entschaerft') {
+        const c = entschaerfe(d.bilder), r = await lies(c, false), bild = c.transferToImageBitmap();
+        for (const b of d.bilder) b.close();
+        postMessage({ nr: d.nr, ...r, bild }, [bild]);
+      } else { postMessage({ nr: d.nr, ...await lies(d.bild, d.ganz) }); d.bild.close(); }
     } catch (e) { postMessage({ nr: d.nr, fehler: String(e?.message ?? e) }); }
   });
 };

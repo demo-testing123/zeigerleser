@@ -13,5 +13,9 @@ class Frisch(SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 64          # Vorgabe 5: Beim Laden vieler Dateien auf einmal würden Verbindungen abgelehnt
+
+
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 8778
-ThreadingHTTPServer(("127.0.0.1", port), partial(Frisch, directory=str(Path(__file__).parent.parent))).serve_forever()
+Server(("127.0.0.1", port), partial(Frisch, directory=str(Path(__file__).parent.parent))).serve_forever()

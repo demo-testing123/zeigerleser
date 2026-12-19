@@ -7,8 +7,8 @@ const SDK = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.23.0/+esm';
 // denkt: Nachdenken aus, wo es geht, sonst kurz, damit die Antwort schnell kommt.
 export const STUFEN = [
   { modelle: ['google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'], bild: true, denkt: { enabled: false } },
-  { modelle: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-lightning:free'], bild: false, denkt: { enabled: false } },
-  { modelle: ['z-ai/glm-5.3:free', 'prime-intellect/intellect-4:free'], bild: false, denkt: { effort: 'low' } },
+  { modelle: ['nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-ultra-550b-a55b:free'], bild: false, denkt: { enabled: false } },
+  { modelle: ['prime-intellect/intellect-4:free', 'z-ai/glm-5.3:free'], bild: false, denkt: { effort: 'low' } },
   { modelle: ['nvidia/nemotron-3.5-super-vl:free', 'openrouter/free'], bild: true, denkt: null },
 ];
 
@@ -54,7 +54,8 @@ function verfuegbar() {
   return Promise.race([liste, new Promise(ok => setTimeout(ok, 1500, null))]);
 }
 
-async function frageOffen({ schluessel, lesung, verlauf, eigene = '', beiText = () => {}, beiStand = () => {}, signal, abruf = (...a) => fetch(...a), modelle = verfuegbar, warte = ms => new Promise(r => setTimeout(r, ms)) }) {
+/** knapp: Es gibt einen Ersatz, deshalb nach zwei Ausfällen aufgeben statt alle Stufen und eine Pause zu durchlaufen. */
+async function frageOffen({ schluessel, lesung, verlauf, eigene = '', knapp = false, beiText = () => {}, beiStand = () => {}, signal, abruf = (...a) => fetch(...a), modelle = verfuegbar, warte = ms => new Promise(r => setTimeout(r, ms)) }) {
   const inhalt = verlauf.length ? eigene : [
     { type: 'text', text: auftrag(lesung, eigene) },
     { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + base64(lesung.bild) } },
@@ -65,8 +66,8 @@ async function frageOffen({ schluessel, lesung, verlauf, eigene = '', beiText = 
     .filter(({ st, ids }) => ids.length && (st.bild || textReicht))
     .sort((a, b) => (a.st.pause > jetzt) - (b.st.pause > jetzt));                  // eben ausgefallene nach hinten
   const ausfaelle = [];
-  for (const { st, ids } of [...stufen, stufen[0]]) {
-    if (ausfaelle.length) { beiText(''); beiStand(`Überlastet. Ich frage ${kurz(ids[0])} …`); }
+  for (const { st, ids } of knapp ? stufen.slice(0, 2) : [...stufen, stufen[0]]) {
+    if (ausfaelle.length) { beiText(''); beiStand(`Überlastet. Ich frage ${kurz(ids[0])} …`); } else beiStand(`${kurz(ids[0])} prüft …`);
     if (ausfaelle.length === stufen.length) await warte(Math.min(8000, Math.max(3000, ausfaelle[0].warten)));   // zum Schluss die erste noch einmal
     try {
       const a = await frageStufe({ st, ids, neu, schluessel, beiText, signal, abruf });
@@ -171,6 +172,36 @@ async function frageClaude({ schluessel, modell, lesung, verlauf, eigene = '', b
 }
 
 export class Hinweis extends Error {}
+
+// --- Claude auf dem eigenen Rechner, über das kleine Programm im Ordner helfer ---
+const HELFER = 'http://127.0.0.1:8779';
+const HELFER_FEHLER = {
+  abgemeldet: 'Claude ist am Laptop abgemeldet. Gib dort in PowerShell „claude auth login“ ein und frag dann neu.',
+  limit: 'Das Nutzungslimit deines Claude-Kontos ist gerade erreicht.', zeit: 'Claude am Laptop hat zu lange gebraucht.',
+};
+/** Läuft der Helfer? Der Browser fragt beim ersten Mal, ob die Seite auf diesen Rechner zugreifen darf. */
+export const helferDa = (abruf = (...a) => fetch(...a)) => abruf(`${HELFER}/zustand`, { signal: AbortSignal.timeout(60000) }).then(r => r.json()).then(d => d.helfer === 1).catch(() => false);
+export async function frageHelfer({ lesung, eigene = '', bisher = '', beiText = () => {}, abruf = (...a) => fetch(...a) }) {
+  let r;
+  try {
+    r = await abruf(`${HELFER}/frage`, { method: 'POST', signal: AbortSignal.timeout(100000), headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rolle: ROLLE, text: auftrag(lesung, eigene) + (bisher ? `\n\nDeine bisherige Antwort:\n${bisher.slice(-6000)}` : ''), bild: base64(lesung.bild) }) });
+  } catch { throw new Hinweis('Der Claude-Helfer am Laptop antwortet nicht. Läuft er noch?'); }
+  if (!r.ok) throw new Hinweis(`Der Claude-Helfer am Laptop lehnt die Anfrage ab (${r.status}).`);
+  const leser = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  for (let rest = '', text = ''; ;) {
+    const { done, value } = await leser.read().catch(() => ({ done: true }));
+    const zeilen = (rest + (value ?? '')).split('\n'); rest = done ? '' : zeilen.pop();
+    for (const z of zeilen) {
+      if (!z.trim()) continue;
+      const d = JSON.parse(z);
+      if (d.mehr) { text += d.mehr; beiText(text); }
+      if (d.fehler) throw new Hinweis(HELFER_FEHLER[d.fehler] ?? 'Claude am Laptop konnte nicht antworten.');
+      if (d.fertig != null) return { text: d.fertig.trim() || text.trim(), gekuerzt: false, dollar: 0, von: 'Claude am Laptop' };
+    }
+    if (done) throw new Hinweis('Claude am Laptop hat die Antwort abgebrochen.');
+  }
+}
 
 function deute(e, A) {
   if (e instanceof A.APIUserAbortError) return new Hinweis('Abgebrochen.');

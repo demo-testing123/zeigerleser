@@ -1,17 +1,18 @@
 import * as B from './bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './zeiger.js';
-import { bereite, lies, enthaeltFrage, aehnlich, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
-import { frage, auftrag, MODELLE, Hinweis } from './ki.js';
+import { bereite, lies, liesEntschaerft, enthaeltFrage, fragezeilen, aehnlich, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
+import { frage, frageHelfer, helferDa, auftrag, MODELLE, Hinweis } from './ki.js';
 import { anmeldeAdresse, zurueckVonAnmeldung, restHeute } from './anmelden.js';
 import { oeffne, verbinde, qrSvg, zufall } from './verbindung.js';
 import { Szene } from './szene.js';
 import { Zeigerfrei } from './zeigerfrei.js';
+import { Schaerfste } from './scharf.js';
 
 const $ = id => document.getElementById(id);
 const oben = $('oben'), ox = oben.getContext('2d');
 
 // --- Einstellungen -----------------------------------------------------------------------------
-const einst = { ki: 'kostenlos', auto: 'frage', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false };
+const einst = { ki: 'kostenlos', auto: 'frage', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false, helfer: false, mehr: false };
 let zugang = { openrouter: '', claude: '' };
 const schluessel = () => zugang[MODELLE[einst.ki].dienst];
 try {
@@ -35,7 +36,9 @@ let gelesen = true, eckModus = false, farbWahl = false, leitung = null, gaeste =
 let eingerichtet = false, bekannteForm = null;
 let laptop = null, aus = null, drin = false;                    // am Handy: Leitung zum Laptop, dessen Analysefenster und ob die Maus darin ist
 let handy = null, handys = 0, handyDa = false, handyPaar = null, bezug = null, fenster = null;   // am Laptop: Leitung zum Handy, Analysefenster
-const liste = $('liste'), amLaptop = () => document.body.dataset.ort === 'laptop';
+let helfer = false, laptopHilft = false, handyLage = '';            // Claude auf diesem Rechner bereit; am Handy: der Laptop kann Claude fragen
+const kiDa = () => !!schluessel() || helfer || laptopHilft;
+const liste = $('liste'), schritte = $('schritte'), amLaptop = () => document.body.dataset.ort === 'laptop';
 let markenZeit = -1e9, markenSuche = 0, schriftStand = null, schriftTest = false;
 const filmt = () => rolle !== 'anzeige' && rolle !== 'laptop';
 let formFuer = null, formWert = 1.6;
@@ -45,7 +48,7 @@ function form() {
   if (formFuer !== ecken) { formFuer = ecken; formWert = B.schaetze(ecken, quelle.b, quelle.h).form; }
   return formWert;
 }
-const szene = new Szene(), arbeit = new B.Arbeitsbild(), zeigerfrei = new Zeigerfrei(), lesungen = [];
+const szene = new Szene(), arbeit = new B.Arbeitsbild(), zeigerfrei = new Zeigerfrei(), scharf = new Schaerfste(), lesungen = [];
 const GROESSE = { zeile: [.62, .15], absatz: [.62, .44], alles: [1, 1] };
 const LAGEN = { sucht: 'Maus kurz bewegen', bewegt: 'folgt dem Zeiger', ruht: 'Zeiger ruht', wechsel: 'Seite wechselt' };
 
@@ -64,7 +67,7 @@ function melde(text, ms = 5000) {
 function setzeRolle(r) {
   rolle = r; document.body.dataset.rolle = r; delete document.body.dataset.ort;
   $('anfang').hidden = r !== 'start';
-  letzte = null; finder = null; gelesen = true; vorab = null; zeigerfrei.vergiss();
+  letzte = null; finder = null; gelesen = true; wirfVorab(); zeigerfrei.vergiss(); scharf.vergiss();
   leerText();
 }
 function leerText() {
@@ -133,11 +136,14 @@ function sucheEcken(vonSelbst = false) {
 }
 
 // --- Ausschnitt --------------------------------------------------------------------------------
-function ausschnitt(art = einst.bereich) {
+function rohfeld(art) {
   const [b, h] = GROESSE[art], x = letzte?.x ?? .5, y = letzte?.y ?? .5;
   const u0 = Math.max(0, Math.min(1 - b, x - b / 2)), v0 = Math.max(0, Math.min(1 - h, y - h / 2));
   const vx = letzte?.versatz.x ?? 0, vy = letzte?.versatz.y ?? 0;
-  let r = { u0: u0 + vx, v0: v0 + vy, u1: u0 + b + vx, v1: v0 + h + vy };
+  return { r: { u0: u0 + vx, v0: v0 + vy, u1: u0 + b + vx, v1: v0 + h + vy }, x, y, vx, vy };
+}
+function ausschnitt(art = einst.bereich) {
+  let { r, x, y, vx, vy } = rohfeld(art);
   if (art !== 'alles' && arbeit.grau && letzte?.zustand !== 'bewegt') r = B.anLuecken(arbeit, r);
   const da = letzte?.x != null;
   return { r, x: da ? (x + vx - r.u0) / (r.u1 - r.u0) : null, y: da ? (y + vy - r.v0) / (r.v1 - r.v0) : null };
@@ -166,6 +172,11 @@ function verfolge(t) {
   if (t - markenZeit < 2500) { lage('Einrichten'); finder = null; letzte = null; gelesen = true; return; }
   if (markenZeit > 0) beendeEinrichtung();
   zeigerfrei.fange(quelle.el, quelle.b, quelle.h, t, letzte?.zustand === 'ruht');
+  const still = rolle !== 'start' && !drin && letzte && (letzte.zustand === 'ruht' || letzte.zustand === 'sucht');
+  if (still) {
+    const { r } = rohfeld(einst.bereich), weit = .22 * (r.v1 - r.v0) + .03;             // Platz, falls der Ausschnitt an eine Lücke rückt
+    scharf.fange(quelle.el, quelle.b, quelle.h, ecken, { u0: -.02, u1: 1.02, v0: r.v0 - weit, v1: r.v1 + weit }, { u: (letzte.x ?? .5) + letzte.versatz.x, v: (letzte.y ?? .5) + letzte.versatz.y }, t);
+  }
   const a = arbeit.hole(quelle.el, quelle.b, quelle.h, ecken, form());
   const nachFarbe = rolle === 'kamera' && einst.suche === 'farbe' && einst.farbe, art = nachFarbe ? 'farbe' + einst.farbe : 'bewegung';
   if (!finder || finder.b !== a.b || finder.h !== a.h || finderArt !== art) {
@@ -181,12 +192,13 @@ function verfolge(t) {
   if (drin) gelesen = true;                                                 // Maus steht über der Analyse, nicht über der Seite
   if (letzte.stabil || letzte.zustand === 'wechsel') { zeigerfrei.vergiss(); seiteSeit = t; }
   else if (letzte.zustand === 'bewegt' || letzte.zustand === 'ruht') zeigerfrei.behalte(ecken, letzte, t, letzte.zustand === 'ruht');
+  if (letzte.stabil || (letzte.zustand !== 'ruht' && letzte.zustand !== 'sucht')) scharf.vergiss(); else if (still) scharf.behalte(letzte);
   // Schon während der Wartezeit vorlesen: Bleibt der Zeiger stehen, ist der Text dann meist gleich da
   const ruht = letzte.zustand === 'ruht' ? Math.min(letzte.ruhe, t - seiteSeit) : 0, weile = einst.weile * 1000;
-  if (gelesen || !ruht) vorab = null;
+  if (gelesen || !ruht) wirfVorab();
   else if (ruht >= weile) { gelesen = true; lese(); }
-  else if (!vorab && !liest && ruht >= Math.min(350, weile / 2)) {
-    vorab = nimmAuf();
+  else if (!liest && (vorab ? vorab.guete != null && lohntNeu(vorab, vorab.guete) : ruht >= Math.min(350, weile / 2))) {
+    wirfVorab(); vorab = nimmAuf();
     if (!vorab.verdeckt && !B.istLeer(vorab.sig, true) && B.unterschied(vorab.sig, letzteSignatur) >= 2.2) erkenne(vorab).catch(() => { /* meldet sich beim Lesen */ });
   }
   lage(liest && letzte.zustand === 'ruht' ? 'liest …' : LAGEN[letzte.zustand]);
@@ -243,10 +255,12 @@ function vomLaptop(d) {
   } else if (d.art === 'marken') {
     eingerichtet = false; schriftStand = null; markenZeit = -1e9;
     melde('Richte das Handy so aus, dass alle vier Marken im Bild sind.', 0);
-  } else if (d.art === 'ende') trenneLaptop();
+  } else if (d.art === 'helfer') laptopHilft = !!d.da;
+  else if (d.art === 'claude') wartend.get(d.nr)?.(d);
+  else if (d.art === 'ende') trenneLaptop();
   else beiAuftrag(d);
 }
-function trenneLaptop() { laptop?.schliesse(); laptop = null; aus = null; drin = false; }
+function trenneLaptop() { laptop?.schliesse(); laptop = null; aus = null; drin = false; laptopHilft = false; }
 
 // --- Der Laptop selbst -----------------------------------------------------------------------------
 /** Merkt sich Kennung und Geheimnis bis zum Schließen des Tabs, damit Neuladen die Kopplung nicht löst. */
@@ -260,14 +274,16 @@ function paarFuer(name) {
 /** Das Handy braucht das Seitenverhältnis des ganzen Bildschirms, deshalb bei jeder Größenänderung neu. */
 async function maleQr() {
   const ganz = innerHeight >= screen.height * .97;
-  $('e-stand').textContent = handys ? 'Handy verbunden. Es sucht die vier Marken …' : ganz ? 'Wartet auf das Handy …' : 'Drück F11, damit diese Seite den ganzen Bildschirm füllt.';
+  $('e-stand').textContent = handys ? 'QR-Code gescannt, das Handy ist verbunden. Es sucht die vier Marken …' : ganz ? 'Wartet auf das Handy …' : 'Drück F11, damit diese Seite den ganzen Bildschirm füllt.';
   $('b-efertig').textContent = handyDa ? 'Analyse anzeigen' : 'Schließen';
   $('e-qr').innerHTML = await qrSvg(`${location.origin}${location.pathname}#filmen-${handyPaar.kennung}-${handyPaar.geheim}-${innerWidth}x${innerHeight}`);
 }
 addEventListener('resize', () => { if (rolle === 'laptop') maleQr().catch(() => {}); else if (amLaptop()) leerText(); });
 
 /** Laptop: zeigt Marken, QR-Code und Schriftprobe im Vollbild. */
+let weiterUhr;
 async function richteLaptopEin() {
+  clearTimeout(weiterUhr);
   document.documentElement.requestFullscreen?.().catch(() => { /* dann eben mit F11 */ });
   fenster?.close();
   setzeRolle('laptop'); $('einrichten').hidden = false; wach();
@@ -279,7 +295,7 @@ async function richteLaptopEin() {
     const l = await oeffne({ ...handyPaar,
       melde: n => {
         handys = n; handyDa ||= n > 0;
-        if (n) meldeFeld(true);
+        if (n) { meldeFeld(true); meldeHelfer(); }
         else for (const e of lesungen) if (e.denkt && e.fern) { e.denkt = false; male(e); }
         if (rolle === 'laptop') maleQr().catch(() => {});
         else if (amLaptop()) lage(n ? 'Handy verbunden' : 'Handy getrennt, es verbindet sich wieder …');
@@ -288,29 +304,31 @@ async function richteLaptopEin() {
         if (d.art !== 'stand') return vonKamera(d);
         bezug = messeBezug();                      // genau jetzt hat das Handy die Ecken dieser Fläche
         $('e-stand').textContent = d.stufe === 'fertig' ? einrichtungsText({ links: Number(d.links), rechts: Number(d.rechts) }) : 'Marken gefunden. Das Handy prüft die Schrift …';
+        clearTimeout(weiterUhr);
+        if (d.stufe === 'fertig' && Math.max(d.links, d.rechts) <= 20) weiterUhr = setTimeout(schliesseEinrichtung, 1400);      // lesbar: von selbst zur Live-Anzeige
       },
     });
-    if (rolle === 'laptop') handy = l; else l.schliesse();
+    if (rolle === 'laptop' || amLaptop()) { handy = l; pruefeHelfer(); } else l.schliesse();
   } catch (e) { $('e-stand').textContent = e.message; }
 }
 /** Einrichtung verlassen: mit gekoppeltem Handy zur Analyse, sonst zurück zum Anfang. */
-function schliesseEinrichtung(mitFenster = false) {
+function schliesseEinrichtung(mitFenster) {
   if (rolle !== 'laptop') return;
+  clearTimeout(weiterUhr);
   $('einrichten').hidden = true;
   if (handyDa) {
     setzeRolle('anzeige'); document.body.dataset.ort = 'laptop'; leitung = handy;
-    if (mitFenster) oeffneFenster();               // braucht den frischen Klick, deshalb vor allem anderen
+    if (mitFenster === true) oeffneFenster();               // braucht den frischen Klick, deshalb vor allem anderen
     lage(handys ? 'Handy verbunden' : 'Handy getrennt, es verbindet sich wieder …'); zeigeLaptop(); meldeFeld();
   } else { trenneHandy(); sperre?.release?.(); setzeRolle('start'); zeigeProbe(); lage('Vorführung'); }
   if (document.fullscreenElement) document.exitFullscreen();
 }
-// Esc schließt die Einrichtung. Bricht der Browser das Vollbild gleich nach dem Start selbst ab, bleibt sie offen.
-let vollSeit = Infinity;
+// Endet das Vollbild, bevor ein Handy verbunden war, bleibt die Einrichtung offen: Manche Browser brechen es von selbst ab. Ein weiteres Esc schließt sie.
 document.addEventListener('fullscreenchange', () => {
-  if (document.fullscreenElement) { vollSeit = performance.now(); return; }
-  const gewollt = performance.now() - vollSeit > 1500; vollSeit = Infinity;
-  if (gewollt) schliesseEinrichtung(); else if (rolle === 'laptop') maleQr().catch(() => {});
+  if (document.fullscreenElement || rolle !== 'laptop') return;
+  if (handyDa) schliesseEinrichtung(); else maleQr().catch(() => {});
 });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.fullscreenElement) schliesseEinrichtung(); });
 function trenneHandy() {
   const h = handy;
   h?.sende({ art: 'ende' }); setTimeout(() => h?.schliesse(), 400);      // die Nachricht noch hinauslassen
@@ -357,19 +375,41 @@ async function oeffneFenster() {
   d.documentElement.style.colorScheme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   for (const l of document.querySelectorAll('link[rel=stylesheet]')) d.head.append(Object.assign(d.createElement('link'), { rel: 'stylesheet', href: l.href }));
   const z = Object.assign(d.createElement('p'), { id: 'f-lage', textContent: stand }); z.setAttribute('role', 'status');
-  d.body.append(z, liste);
+  d.body.append(z, schritte, liste);
   lage('Analyse im kleinen Fenster'); fenster = w;
-  horche(w); zeigeLaptop(); meldeFeld();
+  horche(w); zeigeLaptop(); zeigeMehr(); meldeFeld();
   w.addEventListener('pagehide', () => {
-    fenster = null; drinnen.delete(w); $('leer').after(liste);
+    fenster = null; drinnen.delete(w); $('leer').after(liste); $('laptopfeld').prepend(schritte);
     if (amLaptop()) { lage(z.textContent); zeigeLaptop(); }
     meldeFeld();
   });
 }
-function zeigeLaptop() { $('b-fenster').hidden = !!fenster || !window.documentPictureInPicture; leerText(); }
+function zeigeLaptop() { $('b-fenster').hidden = !!fenster || !window.documentPictureInPicture; leerText(); maleSchritte(); }
+/** Die drei Zeilen am Laptop: was das Handy gerade tut und wo die KI-Prüfung steht. */
+function maleSchritte() {
+  if (!amLaptop()) return;
+  const e = lesungen.find(x => x.gefragt || x.antwort || x.denkt || x.fehler), liestGerade = lesungen[0]?.text === null || /^liest/.test(handyLage);
+  const zeile = (id, stand, text) => { const z = schritte.querySelector(`[data-schritt=${id}]`); z.dataset.stand = stand; z.querySelector('dd').textContent = text; };
+  zeile('handy', handys ? 'fertig' : 'fehler', handys ? 'verbunden und ausgerichtet' : 'getrennt, verbindet sich wieder …');
+  zeile('lesen', !handys ? 'offen' : liestGerade ? 'laeuft' : 'fertig', !handys ? '' : liestGerade ? 'liest die Stelle an der Maus …' : handyLage || 'wartet auf die Maus');
+  zeile('ki', !e ? 'offen' : e.denkt ? 'laeuft' : e.fehler ? 'fehler' : 'fertig', !e ? 'wartet auf eine Frage' : e.denkt ? e.stand || 'prüft …' : e.fehler ? 'ohne Antwort, siehe unten' : `beantwortet${e.von ? ` von ${e.von}` : ''}`);
+}
+function zeigeMehr() { $('mehr').checked = einst.mehr; for (const b of [document.body, fenster?.document.body]) b?.toggleAttribute('data-mehr', einst.mehr); }
+/** Claude auf diesem Rechner: nachsehen, ob das Hilfsprogramm läuft, und dem Handy Bescheid geben. */
+async function pruefeHelfer() {
+  const b = $('b-helfer'), t = $('helfer-lage');
+  b.textContent = einst.helfer ? 'Ausschalten' : 'Einschalten';
+  if (!einst.helfer) { helfer = false; t.textContent = 'Ersatz bei Überlastung: Claude auf diesem Rechner'; $('helfer-hilfe').hidden = true; return meldeHelfer(); }
+  t.textContent = 'Claude auf diesem Rechner wird gesucht …';
+  const da = await helferDa(); if (!einst.helfer) return;
+  helfer = da; $('helfer-hilfe').hidden = da;
+  t.textContent = da ? 'Claude auf diesem Rechner springt ein, wenn die kostenlose KI ausfällt.' : 'Claude auf diesem Rechner ist nicht erreichbar.';
+  meldeHelfer();
+}
+const meldeHelfer = () => { if (handys) handy?.sende({ art: 'helfer', da: helfer }); };
 function laptopText() {
   const t = fenster ? 'Die Analyse läuft im kleinen Fenster. Es bleibt immer im Vordergrund, du kannst es verschieben und vergrößern. Lass diesen Tab offen und wechsle zu dem, was gelesen werden soll.'
-    : window.documentPictureInPicture ? 'Hier erscheint, was das Handy liest. Mit „Kleines Fenster“ bleibt die Analyse über allen anderen Fenstern sichtbar.'
+    : window.documentPictureInPicture ? 'Halt die Maus bei einer Frage kurz still. Die Antwort erscheint dann hier. Mit „Kleines Fenster“ bleibt die Analyse über allen anderen Fenstern sichtbar.'
       : 'Hier erscheint, was das Handy liest. Leg dieses Fenster neben das, was gelesen werden soll. Wo es zu sehen ist, wird nicht gelesen.';
   return innerHeight >= screen.height * .97 && !document.fullscreenElement ? `${t} Mit F11 verlässt du das Vollbild.` : t;
 }
@@ -391,52 +431,72 @@ function ladeErkennung() {
     .then(() => { if (/geladen/.test($('meldung').textContent)) melde(null); })
     .catch(e => { console.error(e); melde('Die Texterkennung lädt nicht. Internet prüfen und erneut versuchen.', 0); });
 }
-/** Schneidet aus, was am Zeiger steht: ohne den Zeiger selbst und ohne das eigene Analysefenster. */
+/** Nimmt auf, was am Zeiger steht: das schärfste Bild der letzten Sekunde, sonst das jetzige. */
 function nimmAuf() {
-  const bereich = einst.bereich, a = ausschnitt(bereich);
-  const c = B.entzerre(quelle.el, quelle.b, quelle.h, ecken, a.r, bereich === 'alles' ? 2200 : 1250, form());
-  let verdeckt = false;
-  if (aus) {
-    const v = letzte?.versatz ?? { x: 0, y: 0 };
-    verdeckt = B.decke(c, a.r, { u0: aus.u0 + v.x, v0: aus.v0 + v.y, u1: aus.u1 + v.x, v1: aus.v1 + v.y }) > .85;
-  }
-  if (letzte?.x != null) zeigerfrei.raeume(c, a.r, ecken, letzte, form(), einst.suche === 'farbe');
-  return { bereich, a, c, verdeckt, sig: B.signatur(c), text: null, x: letzte?.x, y: letzte?.y, seite: seiteSeit };
+  const bereich = einst.bereich, a = ausschnitt(bereich), bilder = scharf.nimm(ecken, a.r, letzte, performance.now());
+  const auf = { bereich, a, bilder, s: bilder[0]?.s ?? 0, versatz: letzte?.versatz ?? { x: 0, y: 0 }, text: null, guete: null, x: letzte?.x, y: letzte?.y, seite: seiteSeit };
+  const { c, verdeckt } = schneide(auf, bilder[0] ?? { bild: quelle.el, b: quelle.b, h: quelle.h, ecken, fuer: ecken, pos: letzte });
+  return Object.assign(auf, { c, verdeckt, sig: B.signatur(c) });
 }
-const erkenne = auf => (auf.text ??= lies(auf.c, auf.bereich === 'alles'));
+/** Entzerrt eine Aufnahme auf den Ausschnitt: ohne den Zeiger selbst und ohne das eigene Analysefenster. */
+function schneide({ bereich, a, versatz }, { bild, b = bild.width, h = bild.height, ecken: e, fuer, pos }) {
+  const v = pos?.versatz ?? versatz, dx = v.x - versatz.x, dy = v.y - versatz.y, r = { u0: a.r.u0 + dx, u1: a.r.u1 + dx, v0: a.r.v0 + dy, v1: a.r.v1 + dy };
+  const c = B.entzerre(bild, b, h, e, r, bereich === 'alles' ? 2200 : 1250, form());
+  const verdeckt = !!aus && B.decke(c, r, { u0: aus.u0 + v.x, v0: aus.v0 + v.y, u1: aus.u1 + v.x, v1: aus.v1 + v.y }) > .85;
+  if (pos?.x != null) zeigerfrei.raeume(c, r, fuer, pos, form(), einst.suche === 'farbe');
+  return { c, verdeckt };
+}
+const erkenne = auf => (auf.text ??= lies(auf.c, auf.bereich === 'alles').then(r => { auf.guete = r.guete; return r; }));
+function wirfVorab() { if (vorab) scharf.gibZurueck(vorab.bilder); vorab = null; }
+/** Unsicher gelesen, und inzwischen liegt ein deutlich schärferes Bild vor? */
+const lohntNeu = (auf, guete) => guete < 90 && scharf.beste(performance.now()) > auf.s * (guete < 80 ? 1.15 : 1.5);
+/** Unsicher gelesen? Gibt es inzwischen ein schärferes Bild, dann das; sonst alle Aufnahmen zusammen entschärfen. */
+async function besserLesen(auf, l) {
+  let erg = await erkenne(auf), entschaerft = false;
+  const daneben = () => drin || letzte?.zustand !== 'ruht' || auf.seite !== seiteSeit || Math.hypot(letzte.x - auf.x, letzte.y - auf.y) > .01;
+  for (let i = 0; i < 4 && erg.guete < 90; i++) {
+    if (auf.x != null && !daneben() && lohntNeu(auf, erg.guete)) {
+      const neu = nimmAuf(), b = await erkenne(neu);
+      scharf.gibZurueck(auf.bilder); auf = neu; entschaerft = false;
+      if (b.guete > erg.guete) { erg = b; l.bild = await alsJpeg(neu.c); l.neuesBild = true; }
+    } else if (erg.guete < 80 && !entschaerft && auf.bilder.length && auf.bereich !== 'alles') {
+      entschaerft = true;
+      const b = await liesEntschaerft(auf.bilder.map(s => schneide(auf, s).c));
+      if (b && b.guete > erg.guete + 3) { erg = b; l.bild = await alsJpeg(b.bild); l.neuesBild = true; }
+    } else break;
+  }
+  scharf.gibZurueck(auf.bilder);
+  return erg;
+}
 
 async function lese(vonHand = false) {
   if (!quelle || rolle === 'start' || !filmt()) return;
   if (liest) { wartet = { vonHand: vonHand || !!wartet?.vonHand }; return; }
   liest = true;
+  let auf = null;
   try {
-    const auf = !vonHand && vorab?.bereich === einst.bereich ? vorab : nimmAuf(), { a, c, sig } = auf;
-    vorab = null;
+    if (!vonHand && vorab?.bereich === einst.bereich) { auf = vorab; vorab = null; } else { wirfVorab(); auf = nimmAuf(); }
+    const { a, c, sig } = auf;
     if (auf.verdeckt) { if (vonHand) melde('Dort steht die Analyse selbst. Beweg die Maus auf das, was gelesen werden soll.'); return; }
     if (B.istLeer(sig, !vonHand)) { if (vonHand) melde('An dieser Stelle steht kein Text.'); return; }   // spart mehrere Sekunden vergebliche Texterkennung
     if (!vonHand && B.unterschied(sig, letzteSignatur) < 2.2) return;      // steht schon da
     letzteSignatur = sig;
     const l = { id: zufall(8), zeit: Date.now(), bild: await alsJpeg(c), text: null, guete: 0, x: a.x, y: a.y, hand: vonHand };
     verteile(l);
-    let erg = await erkenne(auf);
-    // Unsicher gelesen: neu aufnehmen, solange die Maus ruht. Oft war die Kamera nur noch nicht scharf.
-    for (let i = 0; i < 2 && erg.guete < 80 && auf.x != null && !drin; i++) {
-      if (letzte?.zustand !== 'ruht' || auf.seite !== seiteSeit || Math.hypot(letzte.x - auf.x, letzte.y - auf.y) > .01) break;
-      const neu = nimmAuf(), b = await erkenne(neu);
-      if (b.guete > erg.guete) { erg = b; l.bild = await alsJpeg(neu.c); l.neuesBild = true; }
-    }
+    const erg = await besserLesen(auf, l);
     Object.assign(l, { text: erg.text, guete: erg.guete });
     verteile(l);
   } catch (e) {
     console.error(e); melde('Das Lesen hat nicht geklappt. Internet prüfen und erneut versuchen.');
   } finally {
+    if (auf) scharf.gibZurueck(auf.bilder);
     liest = false;
     if (wartet) { const w = wartet; wartet = null; if (w.vonHand || !drin) lese(w.vonHand); }
   }
 }
 const anAlle = d => { if (gaeste) leitung?.sende(d); laptop?.sende(d); };
 /** `ki`: Das filmende Gerät hat einen KI-Zugang und fragt selbst. Sonst fragt das Gerät, das anzeigt. */
-const lesungFuer = e => ({ art: 'lesung', id: e.id, zeit: e.zeit, bild: e.bild, text: e.text, guete: e.guete, x: e.x, y: e.y, hand: e.hand, neuesBild: !!e.neuesBild, bereich: einst.bereich, ki: !!schluessel() });
+const lesungFuer = e => ({ art: 'lesung', id: e.id, zeit: e.zeit, bild: e.bild, text: e.text, guete: e.guete, x: e.x, y: e.y, hand: e.hand, neuesBild: !!e.neuesBild, bereich: einst.bereich, ki: kiDa() });
 const antwortFuer = e => ({ art: 'antwort', id: e.id, antwort: e.antwort ?? '', denkt: !!e.denkt, stand: e.stand ?? '', fehler: e.fehler ?? '', von: e.von ?? '' });
 function verteile(l) { anAlle(lesungFuer(l)); empfange(l); }
 /** Nach dem Verbinden: die letzten Lesungen nachreichen. */
@@ -459,7 +519,7 @@ function beiAuftrag(d) {
   if (d.art === 'bereich' && Object.hasOwn(GROESSE, d.wert)) setzeBereich(d.wert);
   if (d.art === 'frage') {
     const e = lesungen.find(x => x.id === d.id);
-    if (e && schluessel()) frageKi(e, String(d.eigene ?? '').slice(0, 600));
+    if (e && kiDa()) frageKi(e, String(d.eigene ?? '').slice(0, 600));
     else anAlle({ art: 'antwort', id: d.id, antwort: e?.antwort ?? '', denkt: false, von: '', fehler: e ? 'Am filmenden Gerät fehlt der KI-Zugang.' : 'Das filmende Gerät kennt diesen Ausschnitt nicht mehr.' });
   }
 }
@@ -471,7 +531,17 @@ function vonKamera(d) {
   } else if (d.art === 'antwort') {
     const e = lesungen.find(x => x.id === d.id);
     if (e) { Object.assign(e, { antwort: String(d.antwort), denkt: !!d.denkt, stand: String(d.stand ?? ''), fehler: String(d.fehler), von: String(d.von) }); male(e); }
-  } else if (d.art === 'lage' && amLaptop()) lage(String(d.text));
+    maleSchritte();
+  } else if (d.art === 'lage') { handyLage = String(d.text); if (amLaptop()) { lage(handyLage); maleSchritte(); } } else if (d.art === 'claude' && helfer) fragFuersHandy(d);
+}
+/** Das Handy bittet um Claude, weil die kostenlose KI ausfällt. */
+async function fragFuersHandy({ nr, bild, text, x, y, eigene, bisher }) {
+  let zuletzt = 0; const sende = d => handy?.sende({ art: 'claude', nr, ...d });
+  try {
+    const a = await frageHelfer({ lesung: { bild: new Uint8Array(bild), text: String(text ?? ''), x, y }, eigene: String(eigene ?? '').slice(0, 600), bisher: String(bisher ?? ''),
+      beiText: t => { if (performance.now() - zuletzt > 250) { zuletzt = performance.now(); sende({ text: t }); } } });
+    sende({ fertig: a.text });
+  } catch (e) { console.error(e); sende({ fehler: e instanceof Hinweis ? e.message : 'Claude am Laptop konnte nicht antworten.' }); }
 }
 
 /** Nimmt eine Lesung an (erst das Bild, dann der Text) und fragt bei Bedarf die KI. */
@@ -486,10 +556,10 @@ function empfange(l, fern = false, nurZeigen = false) {
     if (l.neuesBild) { URL.revokeObjectURL(e.url); e.bild = new Uint8Array(l.bild); e.url = e.karte.querySelector('img').src = URL.createObjectURL(new Blob([e.bild], { type: 'image/jpeg' })); }
   }
   e.fern = fern;
-  male(e); leerText();
-  if (nurZeigen || e.gefragt || !schluessel() || e.text == null) return;
+  male(e); leerText(); maleSchritte();
+  if (nurZeigen || e.gefragt || !kiDa() || e.text == null) return;
   if (einst.auto === 'immer' || (einst.auto === 'frage' && enthaeltFrage(e.text))) {
-    const bekannt = !e.hand && lesungen.find(x => x !== e && x.gespraech && x.text && aehnlich(x.text, e.text) > .8);
+    const bekannt = !e.hand && lesungen.find(x => x !== e && x.antwort && !x.denkt && !x.fehler && x.text && aehnlich(x.text, e.text) > .8);
     if (bekannt) { Object.assign(e, { antwort: bekannt.antwort, gespraech: bekannt.gespraech, von: bekannt.von, gefragt: true }); zeige(e); } else frageKi(e);
   }
 }
@@ -512,6 +582,7 @@ function baueKarte(e) {
 }
 function male(e) {
   const q = s => e.karte.querySelector(s);
+  e.karte.classList.toggle('ki', !!(e.gefragt || e.antwort || e.denkt || e.fehler)); q('.worum').textContent = fragezeilen(e.text ?? '');
   q('.text').textContent = e.text == null ? 'wird gelesen …' : e.text || 'Kein Text erkannt.';
   q('.guete').textContent = e.text && e.guete < 75 ? 'schlecht lesbar, näher heran oder schärfer stellen' : '';
   q('.antwort').hidden = !e.antwort && !e.denkt;
@@ -520,6 +591,17 @@ function male(e) {
   q('.hinweis').hidden = !e.fehler; q('.hinweis').textContent = e.fehler ?? '';
   q('.fragen').disabled = !!e.denkt; q('.fragen').textContent = e.antwort ? 'Neu fragen' : 'KI fragen';
 }
+const wartend = new Map(); let wartNr = 0;
+/** Am Handy: Claude am gekoppelten Laptop fragen. */
+const ueberLaptop = ({ lesung: { bild, text, x, y }, eigene, bisher, beiText }) => new Promise((ok, ab) => {
+  const nr = ++wartNr, ende = (f, w) => { clearTimeout(uhr); wartend.delete(nr); f(w); }, uhr = setTimeout(() => ende(ab, new Hinweis('Claude am Laptop antwortet nicht.')), 105000);
+  wartend.set(nr, d => {
+    if (d.fehler) ende(ab, new Hinweis(String(d.fehler)));
+    else if (d.fertig != null) ende(ok, { text: String(d.fertig), gekuerzt: false, dollar: 0, von: 'Claude am Laptop' });
+    else beiText(String(d.text));
+  });
+  if (!laptop?.sende({ art: 'claude', nr, bild, text, x, y, eigene, bisher })) ende(ab, new Hinweis('Der Laptop ist gerade nicht verbunden.'));
+});
 async function frageKi(e, eigene = '') {
   if (e.denkt) return false;
   if (e.fern) {                                      // das filmende Gerät hat den Zugang und schickt die Antwort zurück
@@ -527,13 +609,22 @@ async function frageKi(e, eigene = '') {
     e.fehler = ab ? null : 'Das filmende Gerät ist gerade nicht verbunden.'; male(e);
     return ab;
   }
-  if (!schluessel()) { einstellungen(); return false; }
+  if (!kiDa()) { einstellungen(); return false; }
   if (!eigene) e.gespraech = null;
   const nr = e.nr = (e.nr ?? 0) + 1;
   const vorher = eigene && e.antwort ? `${e.antwort}\n\n${eigene}\n` : '', alt = e.antwort;
   Object.assign(e, { gefragt: true, denkt: true, stand: '', fehler: null, antwort: vorher }); zeige(e);
   try {
-    const a = await frage({ schluessel: schluessel(), modell: einst.ki, lesung: e, eigene, beiStand: t => { e.stand = t; zeige(e); }, beiText: t => { e.antwort = vorher + t; zeige(e, true); } });
+    const beiStand = t => { e.stand = t; zeige(e); }, beiText = t => { e.antwort = vorher + t; zeige(e, true); }, ersatz = helfer || laptopHilft;
+    let a, grund = '';
+    if (schluessel()) try { a = await frage({ schluessel: schluessel(), modell: einst.ki, lesung: e, eigene, knapp: ersatz, beiStand, beiText }); } catch (f) {
+      if (!ersatz) throw f;
+      console.warn(f); grund = f instanceof Hinweis ? `${f.message} ` : '';
+    }
+    if (!a) {
+      beiText(''); beiStand(`${grund ? 'Kostenlose KI fällt aus. ' : ''}Claude am Laptop prüft …`);
+      a = await (helfer ? frageHelfer : ueberLaptop)({ lesung: e, eigene, bisher: eigene ? alt ?? '' : '', beiText });
+    }
     e.runden = 0; e.antwort = vorher + a.text; e.von = a.von; ausgaben += a.dollar;
     if (a.gekuerzt) e.fehler = 'Die Antwort wurde abgeschnitten.';
   } catch (f) {
@@ -728,6 +819,10 @@ $('b-laptop').onclick = richteLaptopEin;
 $('b-efertig').onclick = () => schliesseEinrichtung(true);
 $('b-fenster').onclick = oeffneFenster;
 $('b-neu').onclick = richteLaptopEin;
+$('mehr').onchange = () => { einst.mehr = $('mehr').checked; sichere(); zeigeMehr(); };
+$('b-helfer').onclick = () => { einst.helfer = !einst.helfer; sichere(); pruefeHelfer(); };
+$('b-nochmal').onclick = pruefeHelfer;
+zeigeMehr();
 $('b-kamera').onclick = () => { bekannteForm = null; starteKamera(); };
 const erste = $(matchMedia('(pointer: fine)').matches ? 'b-laptop' : 'b-kamera');
 erste.classList.add('erste'); $('anfang').querySelector('h2').after(erste);
@@ -763,9 +858,9 @@ function ausLink() {
     bekannteForm = f[3] / f[4]; setzeRolle('start'); zeigeProbe(); starteKamera();
     trenneLaptop();
     verbinde({ kennung: f[1], geheim: f[2], beiNachricht: vomLaptop, melde: s => {
-      if (s !== 'verbunden') { drin = false; return; }
+      if (s !== 'verbunden') { drin = false; laptopHilft = false; return; }
       if (!laptop) return;
-      if (schriftStand) laptop.sende({ art: 'stand', stufe: 'fertig', ...schriftStand });
+      if (schriftStand) laptop.sende({ art: 'stand', stufe: 'fertig', ...schriftStand }); else if (schriftTest) laptop.sende({ art: 'stand', stufe: 'prueft' });
       laptop.sende({ art: 'lage', text: $('lage').textContent }); reicheNach(laptop);
     } }).then(l => { laptop = l; }, e => console.error(e));
     return true;

@@ -1,6 +1,6 @@
 // Texterkennung auf dem Gerät. Zuerst PP-OCR (js/leser-worker.js), das auch dunkle, verrauschte und spiegelnde Bilder liest.
 // Läuft das im Browser nicht oder lässt es sich nicht laden, springt Tesseract ein.
-import { fuerTexterkennung } from './bild.js';
+import { fuerTexterkennung, leinwand } from './bild.js';
 
 const TESSERACT = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.esm.min.js';
 let erkenner = null;
@@ -23,8 +23,19 @@ export async function lies(canvas, ganz = false) {
     erkenner = ladeTesseract(() => {}).catch(g => { erkenner = null; throw g; });
     r = await (await erkenner).lies(canvas, ganz);
   }
-  return { text: r.guete < 25 ? '' : saeubere(r.text), guete: r.guete };          // darunter ist es geratener Buchstabensalat
+  return brauchbar(r);
 }
+/** Zweiter Anlauf für unscharfe Bilder: mehrere Aufnahmen derselben Stelle zusammen. Liefert auch das geschärfte Bild, null = geht hier nicht. */
+export async function liesEntschaerft(leinwaende) {
+  const e = await bereite();
+  if (!e.entschaerft) return null;
+  try {
+    const r = await e.entschaerft(leinwaende), c = leinwand(r.bild.width, r.bild.height);
+    c.getContext('2d').drawImage(r.bild, 0, 0); r.bild.close();
+    return { ...brauchbar(r), bild: c };
+  } catch (f) { console.warn('Entschärfen ging nicht:', f); return null; }
+}
+const brauchbar = r => ({ text: r.guete < 25 ? '' : saeubere(r.text), guete: r.guete });          // darunter ist es geratener Buchstabensalat
 
 async function ladePaddle(fortschritt) {
   if (typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') throw new Error('Browser zu alt');
@@ -41,7 +52,11 @@ async function ladePaddle(fortschritt) {
   const ruf = (d, mit = []) => new Promise((ok, ab) => { offen.set(++nr, [ok, ab]); w.postMessage({ ...d, nr }, mit); });
   geduld();
   try { await ruf({ art: 'start' }); } catch (e) { w.terminate(); throw e; } finally { clearTimeout(uhr); }
-  return { name: 'paddle', lies: async (c, ganz) => { const bild = await createImageBitmap(c); return ruf({ art: 'lies', bild, ganz }, [bild]); } };
+  return {
+    name: 'paddle',
+    lies: async (c, ganz) => { const bild = await createImageBitmap(c); return ruf({ art: 'lies', bild, ganz }, [bild]); },
+    entschaerft: async cs => { const bilder = await Promise.all(cs.map(c => createImageBitmap(c))); return ruf({ art: 'entschaerft', bilder }, bilder); },
+  };
 }
 async function ladeTesseract(fortschritt) {
   const modul = await import(TESSERACT), { createWorker } = modul.default ?? modul;
@@ -54,7 +69,9 @@ async function ladeTesseract(fortschritt) {
 }
 
 export function saeubere(text) {
-  return text.split('\n').map(z => z.replace(/\s+/g, ' ').replace(/(?<![\p{L}\p{N}])(?:[«<]c|c?¢)\)/gu, 'c)').trim())      // „c)“ wird gern als „¢)“ gelesen
+  return text.split('\n').map(z => z.replace(/\s+/g, ' ').replace(/(?<![\p{L}\p{N}])(?:[«<]c|c?¢)\)/gu, 'c)').trim())
+    .map(z => /^\(?a\)/i.test(z) ? z.replace(/(?<=[\p{L}\p{N}.,])([b-f]\))(?=\s|$|\p{Lu})/gu, ' $1') : z)      // „sechsb) achtc)“: Leerzeichen verschluckt
+      // „c)“ wird gern als „¢)“ gelesen
     .filter(z => (z.match(/[\p{L}\p{N}]/gu) ?? []).length >= 2 || /^[A-Da-d1-9][).]?$/.test(z))
     .join('\n').trim();
 }
@@ -62,9 +79,10 @@ export function saeubere(text) {
 const FRAGEWORT = /^(?:[\p{N}]+[.):]?\s*|(?:frage|aufgabe|question|task)\s*[\p{N}]*[.:)]?\s*)?(wer|was|wann|wo|wohin|woher|warum|wieso|weshalb|wie|wieviele?|welche[rsnm]?|wozu|womit|wodurch|nenne|erkläre|beschreibe|berechne|bestimme|löse|begründe|vergleiche|ordne|ergänze|übersetze|who|what|when|where|why|how|which|explain|describe|calculate|name|solve|translate)\b/iu;
 
 /** Steckt im Text eine Frage oder Aufgabe? */
-export function enthaeltFrage(text) {
-  return text.split('\n').some(z => /\p{L}{2,}.*\?/u.test(z) || FRAGEWORT.test(z.trim()));
-}
+const istFrage = z => /\p{L}{2,}.*\?/u.test(z) || FRAGEWORT.test(z.trim());
+export const enthaeltFrage = text => text.split('\n').some(istFrage);
+/** Nur die Frage selbst, als Überschrift für die Antwort */
+export const fragezeilen = text => text.split('\n').filter(istFrage).slice(0, 2).join(' · ');
 
 /** 0..1, wie sehr sich zwei Texte im Wortbestand gleichen. */
 export function aehnlich(a, b) {
@@ -102,5 +120,5 @@ export function einrichtungsText({ links, rechts }) {
   const schlecht = [links > 20 && 'linke', rechts > 20 && 'rechte'].filter(Boolean);
   if (schlecht.length === 2) return 'Die Schrift ist noch nicht lesbar. Stell das Handy näher heran oder weniger schräg.';
   if (schlecht.length) return `Die ${schlecht[0]} Seite ist schlecht lesbar. Stell das Handy näher heran oder weniger schräg.`;
-  return `Fertig. ${Math.max(links, rechts) <= 15 ? 'Auch kleine Schrift ist lesbar.' : 'Normale Schrift ist lesbar, sehr kleine nicht überall.'} Klick jetzt am Laptop auf „Analyse anzeigen“ und lass das Handy so stehen.`;
+  return `Fertig. ${Math.max(links, rechts) <= 15 ? 'Auch kleine Schrift ist lesbar.' : 'Normale Schrift ist lesbar, sehr kleine nicht überall.'} Lass das Handy so stehen, der Laptop zeigt jetzt die KI-Prüfung.`;
 }
