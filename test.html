@@ -4,8 +4,9 @@
 <script type="module">
 import * as B from './js/bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './js/zeiger.js';
-import { enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, SCHRIFTPROBE } from './js/lesen.js';
-import { frage } from './js/ki.js';
+import { Zeigerfrei } from './js/zeigerfrei.js';
+import { lies, bereite, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, SCHRIFTPROBE } from './js/lesen.js';
+import { frage, STUFEN } from './js/ki.js';
 import { Szene, SEITEN, zeichneSeite, zeichneZeiger, zeichneMarkenseite, schraegeEcken, Film } from './js/szene.js';
 
 const erg = [];
@@ -124,6 +125,19 @@ await pause();
   pruefe('Zeiger nie bewegt: „sucht“ statt geraten', r.aus.at(-1).zustand === 'sucht');
 }
 {
+  // Analysefenster auf dem gefilmten Bildschirm: wechselnder Text darin darf nicht stören
+  const feld = { u0: .7, v0: .45, u1: .95, v1: .97 }, finder = new BewegungsFinder(W, H); finder.aus = feld;
+  const r = lauf({ bilder: 100, weg: gleite([300, 800], [900, 260], 10, 30), finder, vor: (x, i) => {
+    x.fillStyle = i % 40 < 20 ? '#101817' : '#fff'; x.fillRect(feld.u0 * 1600, feld.v0 * 900, 400, 468);
+    x.fillStyle = '#ffe98a'; x.fillRect(1140, 430 + i * 4, 60, 22);
+  } });
+  pruefe('Analysefenster im Bild lenkt nicht ab', fehler(r.aus.at(-1)) < .015 && !r.aus.some(a => a.stabil || a.zustand === 'wechsel'), proz(fehler(r.aus.at(-1))));
+  const c = B.leinwand(400, 200), x = B.stift(c); x.fillStyle = '#eee'; x.fillRect(0, 0, 400, 200); x.fillStyle = '#000'; x.fillRect(220, 60, 180, 140);
+  const anteil = B.decke(c, { u0: 0, v0: 0, u1: .5, v1: .5 }, { u0: .27, v0: .14, u1: .6, v1: .6 }), hell = x.getImageData(300, 150, 1, 1).data[0];
+  pruefe('Analysefenster wird nicht mitgelesen', hell > 225 && anteil > .3 && anteil < .37 && B.decke(c, { u0: 0, v0: 0, u1: .2, v1: .2 }, feld) === 0, `${(anteil * 100).toFixed(0)} % verdeckt`);
+}
+await pause();
+{
   const magenta = [255, 0, 200];
   const r = lauf({ bilder: 40, weg: gleite([300, 800], [900, 260], 5, 30), zeigerfarbe: 'rgb(255,0,200)', groesse: 2, finder: new FarbFinder(W, H, magenta), wackeln: 6 });
   pruefe('Farbiger Zeiger, stark wackelnd', fehler(r.aus.at(-1)) < .03, proz(fehler(r.aus.at(-1))));
@@ -133,7 +147,7 @@ await pause();
 // --- Blick von der Seite
 {
   const s = B.leinwand(1600, 1000), x = B.stift(s), form = 1.6, weit = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, (p.y - b[i].y) * 9 / 16)));
-  for (const [winkel, hoch] of [[0, 0], [35, 8], [-50, 12], [62, 10], [70, 5]]) {
+  for (const [winkel, hoch] of [[0, 0], [35, 8], [-50, 12], [62, 10], [70, 5], [0, -40], [30, -35]]) {
     const wahr = schraegeEcken({ winkel, hoch, form }), film = new Film(wahr.ecken, 1920, 1080, 1600, 1000);
     zeichneMarkenseite(x, 1600, 1000);
     const bild = film.nimm(s, { rauschen: 5, unschaerfe: .7 });
@@ -169,11 +183,55 @@ await pause();
   pruefe('Einrichtung sagt, welche Seite hakt', /rechte Seite/.test(einrichtungsText({ links: 15, rechts: 28 })) && /^Fertig/.test(einrichtungsText({ links: 15, rechts: 20 })));
 }
 
+// --- Text unter dem Mauszeiger
+{
+  const form = 16 / 9, w = schraegeEcken({ winkel: 20, hoch: -28, form }), film = new Film(w.ecken, 1920, 1080, 1600, 900), s = B.leinwand(1600, 900), x = B.stift(s);
+  const nimm = (zeiger, hell = 0, mehr = () => {}) => {
+    zeichneSeite(x, SEITEN[0]); mehr(); if (zeiger) zeichneZeiger(x, ...zeiger, 1.6);
+    const k = B.leinwand(1920, 1080), kx = B.stift(k); kx.drawImage(film.nimm(s, { rauschen: 5, unschaerfe: .7 }), 0, 0);
+    if (hell) { kx.fillStyle = `rgba(0,0,0,${hell})`; kx.fillRect(0, 0, 1920, 1080); }
+    return k;
+  };
+  const r = { u0: .02, v0: .1, u1: .64, v1: .5 }, schnitt = k => B.entzerre(k, 1920, 1080, w.ecken, r, 1250, form);
+  const hier = { x: 438 / 1600, y: 276 / 900, versatz: { x: 0, y: 0 } }, dort = { x: 900 / 1600, y: 700 / 900, versatz: { x: 0, y: 0 } };
+  const feld = [(hier.x - .02 - r.u0) / .62 * 1250, (hier.y - .03 - r.v0) / .4].map((z, i) => Math.round(i ? z * schnitt(nimm()).height : z));
+  const ab = (a, b) => { const p = B.stift(a).getImageData(...feld, 80, 60).data, q = B.stift(b).getImageData(...feld, 80, 60).data; let z = 0; for (let i = 0; i < p.length; i += 4) z += Math.abs(p[i] - q[i]); return z / (p.length / 4); };
+  const sauber = schnitt(nimm()), mit = schnitt(nimm([430, 262])), vorher = ab(mit, sauber);
+  const z = new Zeigerfrei(); z.fange(nimm([890, 685], .12), 1920, 1080, 0, false); z.behalte(w.ecken, dort, 0, false);
+  const gut = z.raeume(mit, r, w.ecken, hier, form), nachher = ab(mit, sauber);
+  pruefe('Text unter dem Mauszeiger wird aus früherer Aufnahme ergänzt', gut && nachher < vorher * .35, `Abweichung ${vorher.toFixed(1)} → ${nachher.toFixed(1)}`);
+  const fremd = new Zeigerfrei(); fremd.fange(nimm([890, 685], 0, () => { x.fillStyle = '#26302e'; x.fillRect(300, 180, 400, 160); }), 1920, 1080, 0, false); fremd.behalte(w.ecken, dort, 0, false);
+  pruefe('… aber nicht, wenn dort inzwischen etwas anderes steht', !fremd.raeume(schnitt(nimm([430, 262])), r, w.ecken, hier, form));
+}
+
+// --- Echte Texterkennung (lädt beim ersten Mal rund 10 MB)
+try {
+  const form = 16 / 9, w = schraegeEcken({ winkel: 20, hoch: -28, form }), film = new Film(w.ecken, 1920, 1080, 1600, 900), s = B.leinwand(1600, 900), x = B.stift(s), r = { u0: .02, v0: .1, u1: .64, v1: .5 };
+  const soll = 'Frage 3 Aus welchen Teilchen besteht ein Atomkern? a) Protonen und Neutronen b) nur Elektronen';
+  zeichneSeite(x, SEITEN[1]); const k = B.leinwand(1920, 1080), kx = B.stift(k); kx.drawImage(film.nimm(s, { unschaerfe: .7 }), 0, 0);
+  const d = kx.getImageData(0, 0, 1920, 1080); for (let i = 0; i < d.data.length; i += 4) { const z = (Math.random() + Math.random() - 1) * 26; for (let c = 0; c < 3; c++) d.data[i + c] = d.data[i + c] * .35 + z; } kx.putImageData(d, 0, 0);
+  const e = await bereite(), t0 = performance.now(), a = await lies(B.entzerre(k, 1920, 1080, w.ecken, r, 1250, form));
+  pruefe('PP-OCR läuft in diesem Browser', e.name === 'paddle', e.name);
+  pruefe('Dunkles, verrauschtes Bild wird richtig gelesen', aehnlich(a.text, soll) > .7 && a.guete > 80, `${(performance.now() - t0).toFixed(0)} ms, Güte ${a.guete}: ${a.text.replace(/\n/g, ' / ').slice(0, 120)}`);
+} catch (e) { pruefe('Texterkennung', false, e.stack); }
+
+// --- Leere Stellen
+{
+  const c = B.leinwand(900, 400), x = B.stift(c), v = x.createLinearGradient(0, 0, 900, 400);
+  v.addColorStop(0, '#fff'); v.addColorStop(1, '#b4b4b4'); x.fillStyle = v; x.fillRect(0, 0, 900, 400);
+  const b = x.getImageData(0, 0, 900, 400); for (let i = 0; i < b.data.length; i += 4) { const r = (wuerfel() - .5) * 16; for (let k = 0; k < 3; k++) b.data[i + k] += r; } x.putImageData(b, 0, 0);
+  zeichneZeiger(x, 450, 200, 1.8);
+  const leer = B.istLeer(B.signatur(c), true) && !B.istLeer(B.signatur(c));
+  x.fillStyle = '#8a8a8a'; x.font = '16px "Segoe UI", sans-serif'; x.fillText('Kleine graue Schrift', 60, 120);
+  pruefe('Leere Stelle mit Mauszeiger wird übergangen, kleine graue Schrift nicht', leer && !B.istLeer(B.signatur(c), true));
+}
+
 // --- Text
 pruefe('Fragen werden erkannt', ['Welcher Planet ist der Sonne am nächsten?', '3. Berechne den Flächeninhalt', 'Frage 4: Nenne zwei Beispiele', 'What is the capital of France?'].every(enthaeltFrage));
 pruefe('Normaler Text ist keine Frage', ['Das Wetter wird morgen schön.', 'Willkommen auf der Startseite', 'Wasser kocht bei 100 Grad.'].every(t => !enthaeltFrage(t)));
 pruefe('Gleicher Text trotz Lesefehler', aehnlich('Wie viele Beine hat eine Spinne a) sechs b) acht', 'Wie viele Beine hat eine Spinnc a) sechs b) acht') > .7 && aehnlich('Wie viele Beine', 'Aus welchen Teilchen') < .2);
 pruefe('Krümel werden entfernt', saeubere(' |  \nHallo   Welt\n~ .\n') === 'Hallo Welt');
+pruefe('„c)“ bleibt „c)“', saeubere('a) Venus b) Merkur ¢) Mars') === 'a) Venus b) Merkur c) Mars' && saeubere('b) acht «c) zehn c¢) elf') === 'b) acht c) zehn c) elf');
 
 // --- Claude-Anfrage gegen einen nachgebauten Dienst (kein echter Schlüssel, kein echter Aufruf)
 const sse = (modell, stop = 'end_turn') => [
@@ -206,18 +264,35 @@ try {
   const teile = [': OPENROUTER PROCESSING\n\n', 'data: {"model":"google/gemma-4-31b-it:free","choices":[{"delta":{"content":"b) Mer"}}]}\n\nda', 'ta: {"choices":[{"delta":{"content":"kur – nächster"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'];
   const offen = [], strom = () => new Response(new ReadableStream({ start(c) { teile.forEach(t => c.enqueue(new TextEncoder().encode(t))); c.close(); } }));
   const abrufOffen = async (url, o) => { offen.push({ url, kopf: o.headers, leib: JSON.parse(o.body) }); return strom(); };
-  const l2 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet?', x: .5, y: .4 };
-  const b = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, abruf: abrufOffen });
+  const l2 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet?', x: .5, y: .4 }, ohneNetz = { modelle: async () => null, warte: async () => {} };
+  const b = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, abruf: abrufOffen, ...ohneNetz });
   const a1 = offen[0].leib;
   pruefe('Offene KI: Antwort aus zerteiltem Strom, Modellname, keine Kosten', b.text === 'b) Merkur – nächster' && b.von === 'gemma-4-31b-it' && b.dollar === 0, b.text);
-  pruefe('Offene KI: nur kostenlose Modelle werden angefragt', a1.models.length === 3 && a1.models.every(m => /:free$|^openrouter\/free$/.test(m)) && !a1.model);
+  pruefe('Offene KI: nur kostenlose Modelle werden angefragt', STUFEN.flatMap(s => s.modelle).every(m => /:free$|^openrouter\/free$/.test(m)) && a1.models.length && !a1.model);
   pruefe('Offene KI: Bild und Text gehen mit', a1.messages[0].role === 'system' && a1.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,/9j/'.slice(0, 23)));
-  await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, eigene: 'Und warum?', abruf: abrufOffen });
+  await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, eigene: 'Und warum?', abruf: abrufOffen, ...ohneNetz });
   pruefe('Offene KI: Rückfrage hängt am Gespräch', offen[1].leib.messages.length === 4 && offen[1].leib.messages[3].content === 'Und warum?');
   await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung: l2, abruf });
   pruefe('Wechsel zu Claude beginnt ein neues Gespräch mit Bild', rufe.at(-1).leib.messages.length === 1 && rufe.at(-1).leib.messages[0].content[0].type === 'image');
-  const meldung = (nr, text) => frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => new Response(JSON.stringify({ error: { code: nr, message: text } }), { status: nr }) }).catch(e => e.message);
-  pruefe('Offene KI: Tagesgrenze, Überlastung und Abmeldung verständlich', /für heute/.test(await meldung(429, 'Rate limit exceeded: free-models-per-day')) && /überlastet/.test(await meldung(429, 'upstream')) && /neu anmelden/.test(await meldung(401, '')));
+  const ohnePause = () => STUFEN.forEach(s => { s.pause = 0; }), fehlschlag = (nr, text = '') => new Response(JSON.stringify({ error: { code: nr, message: text } }), { status: nr });
+  const meldung = async (nr, text, zaehle = {}) => { ohnePause(); return frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => { zaehle.n = (zaehle.n ?? 0) + 1; return fehlschlag(nr, text); }, ...ohneNetz }).catch(e => e.message); };
+  {
+    // Erste Stufe überlastet (503), zweite bricht mitten in der Antwort ab, dritte antwortet
+    ohnePause(); const weg = [], gezeigt = [], abbruch = 'data: {"choices":[{"delta":{"content":"Halb"}}]}\n\ndata: {"error":{"code":503,"message":"provider overloaded"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}\n\n';
+    const l3 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet ist der Sonne am nächsten?', guete: 95 };
+    const c = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l3, beiText: t => gezeigt.push(t), ...ohneNetz,
+      abruf: async (u, o) => { weg.push(JSON.parse(o.body)); return weg.length === 1 ? fehlschlag(503, 'overloaded') : weg.length === 2 ? new Response(abbruch) : strom(); } });
+    pruefe('Offene KI: bei 503 und Abbruch springt die nächste Stufe ein', c.text === 'b) Merkur – nächster' && weg.length === 3 && new Set(weg.map(w => w.models[0])).size === 3 && gezeigt.includes('Halb') && gezeigt.at(-1) === 'b) Merkur – nächster', `${weg.length} Anfragen`);
+    pruefe('… Textmodelle bekommen kein Bild, Bildmodelle schon', weg.every(w => JSON.stringify(w).includes('image_url') === STUFEN.find(s => s.modelle.includes(w.models[0])).bild));
+    const danach = []; await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { ...l3, gespraech: null }, ...ohneNetz, abruf: async (u, o) => { danach.push(JSON.parse(o.body).models[0]); return strom(); } });
+    pruefe('… die nächste Frage geht gleich an eine Stufe, die läuft', danach.length === 1 && danach[0] === weg[2].models[0], danach[0]);
+    ohnePause(); const unsicher = []; await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { ...l3, guete: 40, gespraech: null }, ...ohneNetz, abruf: async (u, o) => { unsicher.push(JSON.parse(o.body).models[0]); return fehlschlag(503); } }).catch(() => {});
+    pruefe('… unsicher Gelesenes geht nur an Modelle, die das Bild sehen', unsicher.length === 3 && unsicher.every(m => STUFEN.find(s => s.modelle.includes(m)).bild));
+    ohnePause(); const weniger = []; await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { ...l3, gespraech: null }, ...ohneNetz, modelle: async () => new Set(['google/gemma-4-26b-a4b-it:free']), abruf: async (u, o) => { weniger.push(JSON.parse(o.body).models); return strom(); } });
+    pruefe('… abgeschaffte Modelle werden nicht mehr gefragt', weniger[0].join() === 'google/gemma-4-26b-a4b-it:free');
+  }
+  const tag = {};
+  pruefe('Offene KI: Tagesgrenze, Überlastung und Abmeldung verständlich', /für heute/.test(await meldung(429, 'Rate limit exceeded: free-models-per-day', tag)) && tag.n === 1 && /überlastet/.test(await meldung(429, 'upstream')) && /neu anmelden/.test(await meldung(401, '')) && /Privacy/.test(await meldung(404, 'No endpoints found')));
 } catch (e) { pruefe('KI-Anbindung', false, e.stack); }
 
 document.getElementById('summe').textContent = `${erg.filter(Boolean).length} von ${erg.length} Prüfungen bestanden`;

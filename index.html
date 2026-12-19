@@ -41,6 +41,8 @@
       </fieldset>
       <button id="b-ecken">Ecken</button>
       <button id="b-koppeln">Handy koppeln</button>
+      <button id="b-fenster">Kleines Fenster</button>
+      <button id="b-neu">Neu ausrichten</button>
       <button id="b-ende">Beenden</button>
     </div>
     <div id="eckleiste" hidden>
@@ -54,7 +56,7 @@
   <section id="seite">
     <div id="anfang">
       <h2>Was macht dieses Gerät?</h2>
-      <button id="b-laptop" class="wahl"><b>Es soll gelesen werden</b><span>Für den Laptop: Er zeigt kurz vier Marken und einen QR-Code. Damit richtet sich das Handy ein, auch schräg von der Seite.</span></button>
+      <button id="b-laptop" class="wahl"><b>Es soll gelesen werden</b><span>Für den Laptop: Er zeigt kurz vier Marken und einen QR-Code, damit sich das Handy ausrichtet. Danach erscheint hier live, was es liest und was die KI antwortet.</span></button>
       <button id="b-kamera" class="wahl"><b>Es filmt den anderen Bildschirm</b><span>Für das Handy, auch schräg von der Seite. Text und Antworten erscheinen hier oder auf einem gekoppelten Gerät.</span></button>
       <button id="b-anzeige" class="wahl"><b>Es zeigt die Antworten</b><span>Scanne dazu den QR-Code vom filmenden Gerät mit der normalen Kamera-App.</span></button>
       <button id="b-probe" class="wahl"><b>Probelauf ohne Kamera</b><span>Liest den nachgestellten Monitor aus der Vorführung.</span></button>
@@ -71,7 +73,7 @@
   <div class="mitte">
     <h2 id="t-einrichten">Handy einrichten</h2>
     <div id="e-qr"></div>
-    <p>Scanne den Code mit dem Handy und stell es dann schräg daneben. Es muss alle vier Marken sehen.</p>
+    <p>Scanne den Code mit dem Handy und stell es dann schräg daneben oder davor. Es muss alle vier Marken sehen.</p>
     <p id="e-stand" role="status">Wartet auf das Handy …</p>
     <button id="b-efertig" class="haupt">Schließen</button>
   </div>
@@ -123,7 +125,7 @@
   <form method="dialog">
     <h2 id="t-koppeln">Handy koppeln</h2>
     <div id="qr"></div>
-    <p>Scanne den Code mit der Kamera-App des Handys. Texte, Ausschnitte und Antworten erscheinen dann dort. Die KI richtest du auf dem Handy ein.</p>
+    <p>Scanne den Code mit der Kamera-App des Handys. Texte, Ausschnitte und Antworten erscheinen dann dort. Die KI richtest du auf einem der beiden Geräte ein.</p>
     <p class="klein">Die Daten gehen verschlüsselt von Gerät zu Gerät. Ein Vermittlungsdienst (PeerJS) stellt den Kontakt her und leitet verschlüsselt weiter, falls das Netz keine direkte Verbindung zulässt. Wer den Code hat, kann mitlesen.</p>
     <p id="koppelstand" role="status"></p>
     <div class="reihe"><button type="button" id="b-link">Link kopieren</button><button class="haupt">Fertig</button></div>

@@ -111,3 +111,19 @@ input[type=range] { width: 100%; min-height: 40px; accent-color: var(--tisch) }
 
 .feld { display: grid; gap: 10px }
 #ki-lage { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; color: var(--leise); font-size: 16px }
+
+/* Analyse am gefilmten Laptop: auf der Seite und im kleinen Fenster, das im Vordergrund bleibt */
+body:not([data-ort=laptop]) :is(#b-fenster, #b-neu) { display: none }
+[data-ort=laptop] #lupenfeld { display: none }
+[data-ort=laptop] main { display: block; overflow-y: auto }
+[data-ort=laptop] #seite { overflow: visible }
+.fenster { padding: 0 14px 14px; font-size: 16px }
+.fenster #f-lage { position: sticky; top: 0; z-index: 1; padding: 10px 0 8px; background: var(--grund); color: var(--leise); font-size: 15px; font-weight: 700 }
+.fenster #liste { gap: 14px }
+.fenster #liste:empty::before { content: "Halt die Maus bei einer Frage kurz still. Text und Antwort erscheinen dann hier."; color: var(--leise) }
+.fenster article { gap: 8px; padding-bottom: 14px }
+.fenster .antwort { font-size: 18px }
+.fenster .gelesen { grid-template-columns: 1fr; padding: 6px 10px }
+.fenster .gelesen .text { font-size: 14px; max-height: 7em }
+.fenster :is(.bild, .teilen), .fenster article:not(:first-child) :is(.reihe, .eigene) { display: none }
+.fenster :is(button, input[type=text]) { min-height: 40px }

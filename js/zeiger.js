@@ -14,9 +14,16 @@ class Finder {
     this.regung = new Float32Array(zn);
     this.marke = new Int16Array(zn); this.stapel = new Int32Array(zn);
     this.pos = null; this.tempo = { x: 0, y: 0 }; this.zuletzt = -1e9; this.versatz = { x: 0, y: 0 };
+    this.aus = null;              // Feld { u0, v0, u1, v1 }, das nicht zählt: die eigene Anzeige auf dem gefilmten Bildschirm
   }
   leere() { for (const f of [this.masse, this.mx, this.my, this.regung]) f.fill(0); }
 
+  blende() {
+    if (!this.aus) return;
+    const { zb, zh, masse } = this, { u0, v0, u1, v1 } = this.aus, rand = 2;
+    const x0 = Math.max(0, Math.floor(u0 * zb) - rand), x1 = Math.min(zb, Math.ceil(u1 * zb) + rand);
+    for (let y = Math.max(0, Math.floor(v0 * zh) - rand); y < Math.min(zh, Math.ceil(v1 * zh) + rand); y++) masse.fill(0, y * zb + x0, y * zb + x1);
+  }
   flecken(min) {
     const { zb, zh, masse, mx, my, regung, marke, stapel } = this, liste = [];
     marke.fill(0);
@@ -168,6 +175,7 @@ export class BewegungsFinder extends Finder {
     }
     vor.set(j);
 
+    this.blende();
     const flecken = this.flecken(24);
     let belegt = 0, unruhig = 0;
     for (const f of flecken) { belegt += f.n; if (f.regung > f.masse * .3) unruhig += f.n; }
@@ -251,6 +259,7 @@ export class FarbFinder extends Finder {
       const c = Math.floor(y / Z) * zb + Math.floor(x / Z);
       masse[c] += k; mx[c] += k * x; my[c] += k * y;
     }
+    this.blende();
     let best = null, wert = -Infinity;
     for (const f of this.flecken(70)) {
       if (f.n > 160 || f.x1 - f.x0 > zb * .16 || f.y1 - f.y0 > zh * .25) continue;

@@ -2,11 +2,19 @@
 // (kostenlos, mit Tagesgrenze) oder Claude (nach Verbrauch).
 const SDK = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.23.0/+esm';
 
+// Kostenlose Modelle sind oft überlastet. Deshalb mehrere Stufen bei verschiedenen Anbietern: Fällt eine aus, fragt die App
+// die nächste. Innerhalb einer Stufe wechselt OpenRouter selbst. Stufen ohne Bild bekommen nur den erkannten Text.
+// denkt: Nachdenken aus, wo es geht, sonst kurz, damit die Antwort schnell kommt.
+export const STUFEN = [
+  { modelle: ['google/gemma-4-31b-it:free', 'google/gemma-4-26b-a4b-it:free'], bild: true, denkt: { enabled: false } },
+  { modelle: ['nvidia/nemotron-3-ultra-550b-a55b:free', 'nvidia/nemotron-3.5-lightning:free'], bild: false, denkt: { enabled: false } },
+  { modelle: ['z-ai/glm-5.3:free', 'prime-intellect/intellect-4:free'], bild: false, denkt: { effort: 'low' } },
+  { modelle: ['nvidia/nemotron-3.5-super-vl:free', 'openrouter/free'], bild: true, denkt: null },
+];
+
 // Preise in US-Dollar je Million Tokens, Stand November 2026 (nur für die Schätzung in der App).
-// Kostenlose Modelle wechseln: Ist das erste überlastet, nimmt OpenRouter das nächste. Zuletzt wählt
-// openrouter/free selbst ein kostenloses aus, das Bilder versteht.
 export const MODELLE = {
-  kostenlos: { name: 'Offene KI, kostenlos (Gemma 4 und andere)', dienst: 'openrouter', reihe: ['google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free', 'openrouter/free'] },
+  kostenlos: { name: 'Offene KI, kostenlos (Gemma 4 und andere)', dienst: 'openrouter' },
   'claude-opus-5-5': { name: 'Claude Opus 5.5 (am gründlichsten)', dienst: 'claude', ein: 4, aus: 20, ausweich: true },
   'claude-sonnet-5-5': { name: 'Claude Sonnet 5.5 (flott)', dienst: 'claude', ein: 2, aus: 10, ausweich: true },
   'claude-haiku-5-5': { name: 'Claude Haiku 5.5 (am günstigsten)', dienst: 'claude', ein: .1, aus: .5, ausweich: false },
@@ -33,51 +41,106 @@ export function frage(o) {
   return (dienst === 'claude' ? frageClaude : frageOffen)({ ...o, verlauf: alt?.dienst === dienst ? alt.verlauf : [] });
 }
 
-async function frageOffen({ schluessel, modell, lesung, verlauf, eigene = '', beiText = () => {}, signal, abruf = (...a) => fetch(...a) }) {
+/** Vorübergehender Ausfall einer Stufe: Die nächste ist dran. */
+class Ausfall extends Error { constructor(nr, text, warten = 0) { super(text); this.nr = nr; this.warten = warten; } }
+
+let liste = null, listeZeit = -1e9;
+/** Welche kostenlosen Modelle gibt es gerade? null = unbekannt. Kostet keine Anfrage vom Tageslimit. */
+function verfuegbar() {
+  if (Date.now() - listeZeit > 18e5) {
+    listeZeit = Date.now();
+    liste = fetch('https://openrouter.ai/api/v1/models').then(r => r.json()).then(d => new Set(d.data.map(m => m.id))).catch(() => null);
+  }
+  return Promise.race([liste, new Promise(ok => setTimeout(ok, 1500, null))]);
+}
+
+async function frageOffen({ schluessel, lesung, verlauf, eigene = '', beiText = () => {}, beiStand = () => {}, signal, abruf = (...a) => fetch(...a), modelle = verfuegbar, warte = ms => new Promise(r => setTimeout(r, ms)) }) {
   const inhalt = verlauf.length ? eigene : [
     { type: 'text', text: auftrag(lesung, eigene) },
     { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + base64(lesung.bild) } },
   ];
-  const neu = [...verlauf, { role: 'user', content: inhalt }];
-  let antwort;
-  try {
-    antwort = await abruf('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', signal, headers: { Authorization: `Bearer ${schluessel}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ models: MODELLE[modell].reihe, messages: [{ role: 'system', content: ROLLE }, ...neu], stream: true, max_tokens: 4000 }),
-    });
-  } catch (e) { throw new Hinweis(e.name === 'AbortError' ? 'Abgebrochen.' : 'Die KI ist nicht erreichbar. Internetverbindung prüfen.'); }
-  if (!antwort.ok) throw deuteOffen(antwort.status, (await antwort.json().catch(() => ({}))).error?.message ?? '');
-
-  const leser = antwort.body.pipeThrough(new TextDecoderStream()).getReader();
-  let rest = '', text = '', von = '', grund = null;
-  for (;;) {
-    const { done, value } = await leser.read();
-    const zeilen = (rest + (value ?? '')).split('\n'); rest = done ? '' : zeilen.pop();
-    for (const z of zeilen) {
-      if (!z.startsWith('data:')) continue;                           // Lebenszeichen und Leerzeilen
-      const roh = z.slice(5).trim();
-      if (!roh || roh === '[DONE]') continue;
-      const d = JSON.parse(roh);
-      if (d.error) throw deuteOffen(Number(d.error.code), d.error.message ?? '');
-      von = d.model ?? von;
-      const w = d.choices?.[0];
-      if (w?.delta?.content) { text += w.delta.content; beiText(text); }
-      grund = w?.finish_reason ?? grund;
+  const neu = [...verlauf, { role: 'user', content: inhalt }], da = await modelle(), jetzt = Date.now();
+  const textReicht = (lesung.text ?? '').length >= 12 && !(lesung.guete < 75);
+  const stufen = STUFEN.map(st => ({ st, ids: st.modelle.filter(m => m === 'openrouter/free' || !da || da.has(m)) }))
+    .filter(({ st, ids }) => ids.length && (st.bild || textReicht))
+    .sort((a, b) => (a.st.pause > jetzt) - (b.st.pause > jetzt));                  // eben ausgefallene nach hinten
+  const ausfaelle = [];
+  for (const { st, ids } of [...stufen, stufen[0]]) {
+    if (ausfaelle.length) { beiText(''); beiStand(`Überlastet. Ich frage ${kurz(ids[0])} …`); }
+    if (ausfaelle.length === stufen.length) await warte(Math.min(8000, Math.max(3000, ausfaelle[0].warten)));   // zum Schluss die erste noch einmal
+    try {
+      const a = await frageStufe({ st, ids, neu, schluessel, beiText, signal, abruf });
+      st.pause = 0;
+      lesung.gespraech = { dienst: 'openrouter', verlauf: [...neu, { role: 'assistant', content: a.text }] };
+      return a;
+    } catch (e) {
+      if (!(e instanceof Ausfall)) throw e;
+      console.warn(`${ids[0]}: ${e.nr} ${e.message}`);
+      st.pause = Date.now() + 60000; ausfaelle.push(e);
     }
-    if (done) break;
   }
-  text = text.trim();
-  if (!text) throw new Hinweis('Die KI hat nichts geantwortet. Bitte erneut fragen.');
-  lesung.gespraech = { dienst: 'openrouter', verlauf: [...neu, { role: 'assistant', content: text }] };
-  return { text, gekuerzt: grund === 'length', dollar: 0, von: von.replace(/^.*\//, '').replace(/:free$/, '') };
+  if (ausfaelle.every(e => e.nr === 404)) throw new Hinweis('Dein OpenRouter-Konto lässt gerade kein kostenloses Modell zu. Erlaube kostenlose Modelle auf openrouter.ai unter Settings, Privacy.');
+  throw Object.assign(new Hinweis('Alle kostenlosen Modelle sind gerade überlastet.'), { spaeter: 30000 });
 }
-function deuteOffen(nr, text) {
+const kurz = id => id.replace(/^.*\//, '').replace(/:free$/, '').replace(/^free$/, 'ein anderes Modell');
+
+async function frageStufe({ st, ids, neu, schluessel, beiText, signal, abruf }) {
+  const nurText = c => typeof c === 'string' ? c : c.filter(t => t.type === 'text').map(t => t.text).join('\n');
+  const messages = [
+    { role: 'system', content: st.bild ? ROLLE : ROLLE + '\n\nDiesmal bekommst du kein Foto, nur den erkannten Text. Offensichtliche Lesefehler darin darfst du stillschweigend berichtigen.' },
+    ...(st.bild ? neu : neu.map(m => ({ ...m, content: nurText(m.content) }))),
+  ];
+  const halt = new AbortController(), ab = () => halt.abort();
+  signal?.addEventListener('abort', ab);
+  let uhr, zuLange = false;
+  const geduld = ms => { clearTimeout(uhr); uhr = setTimeout(() => { zuLange = true; halt.abort(); }, ms); };
+  geduld(25000);
+  try {
+    const r = await abruf('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST', signal: halt.signal, headers: { Authorization: `Bearer ${schluessel}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ models: ids, messages, stream: true, max_tokens: 4000, ...(st.denkt && { reasoning: st.denkt }) }),
+    });
+    if (!r.ok) {
+      const f = (await r.json().catch(() => ({}))).error ?? {};
+      throw deuteOffen(r.status, f, Number(r.headers.get('Retry-After')) * 1000 || 0);
+    }
+    const leser = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = '', text = '', von = '', grund = null;
+    for (;;) {
+      const { done, value } = await leser.read();
+      const zeilen = (rest + (value ?? '')).split('\n'); rest = done ? '' : zeilen.pop();
+      for (const z of zeilen) {
+        if (!z.startsWith('data:')) continue;                         // Lebenszeichen und Leerzeilen
+        const roh = z.slice(5).trim();
+        if (!roh || roh === '[DONE]') continue;
+        const d = JSON.parse(roh);
+        if (d.error) throw deuteOffen(Number(d.error.code), d.error);
+        geduld(20000);
+        von = d.model ?? von;
+        const w = d.choices?.[0];
+        if (w?.delta?.content) { text += w.delta.content; beiText(text); }
+        grund = w?.finish_reason ?? grund;
+      }
+      if (done) break;
+    }
+    text = text.trim();
+    if (!text || grund === 'error') throw new Ausfall(0, 'leere oder abgebrochene Antwort');
+    return { text, gekuerzt: grund === 'length', dollar: 0, von: kurz(von) };
+  } catch (e) {
+    if (e instanceof Hinweis || e instanceof Ausfall) throw e;
+    if (zuLange) throw new Ausfall(408, 'keine Antwort');
+    if (signal?.aborted) throw new Hinweis('Abgebrochen.');
+    if (globalThis.navigator?.onLine === false) throw new Hinweis('Kein Internet. Verbindung prüfen.');
+    throw new Ausfall(0, e.message);
+  } finally { clearTimeout(uhr); signal?.removeEventListener('abort', ab); }
+}
+/** Fehler am Konto melden, alles andere gilt als Ausfall dieser Stufe. */
+function deuteOffen(nr, { message: text = '', metadata } = {}, warten = 0) {
   if (nr === 401) return new Hinweis('Die Anmeldung bei OpenRouter gilt nicht mehr. Bitte in den Einstellungen neu anmelden.');
   if (nr === 402) return new Hinweis('Das OpenRouter-Konto ist im Minus oder das Limit des Zugangs ist erreicht.');
-  if (nr === 404) return new Hinweis('Dein OpenRouter-Konto lässt gerade kein kostenloses Modell zu. Erlaube kostenlose Modelle auf openrouter.ai unter Settings, Privacy.');
-  if (nr === 429 && /per.?day|daily/i.test(text)) return new Hinweis('Die kostenlosen Fragen für heute sind aufgebraucht. Morgen geht es weiter.');
-  if (nr === 429) return new Hinweis('Die kostenlosen Modelle sind gerade überlastet. Bitte in einer Minute erneut fragen.');
-  return new Hinweis(`Die KI meldet einen Fehler (${nr || 'ohne Nummer'}): ${text}`);
+  if (nr === 429 && /per.?day|daily/i.test(text)) return new Hinweis('Die kostenlosen Fragen für heute sind aufgebraucht. Nach Mitternacht (Weltzeit) geht es weiter.');
+  if (nr === 429 && /per.?min/i.test(text)) return Object.assign(new Hinweis('Das waren zu viele Fragen in einer Minute.'), { spaeter: 30000 });
+  return new Ausfall(nr, String(metadata?.raw ?? text), warten);
 }
 
 async function frageClaude({ schluessel, modell, lesung, verlauf, eigene = '', beiText = () => {}, signal, abruf }) {

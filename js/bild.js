@@ -223,6 +223,28 @@ export function signatur(c) {
   for (let i = 0; i < s.length; i++) s[i] = (d[i * 4] + d[i * 4 + 1] * 2 + d[i * 4 + 2]) >> 2;
   return s;
 }
+/** Übermalt im Ausschnitt r ein Feld des Bildschirms mit der Helligkeit der Umgebung. Liefert den verdeckten Anteil. */
+export function decke(c, r, feld) {
+  const k = z => Math.max(0, Math.min(1, z)), b = r.u1 - r.u0, h = r.v1 - r.v0, rand = .005;
+  const x0 = k((feld.u0 - rand - r.u0) / b), x1 = k((feld.u1 + rand - r.u0) / b), y0 = k((feld.v0 - rand - r.v0) / h), y1 = k((feld.v1 + rand - r.v0) / h);
+  const anteil = (x1 - x0) * (y1 - y0);
+  if (anteil <= 0) return 0;
+  const rundum = signatur(c).filter((_, i) => { const x = (i % 48 + .5) / 48, y = (Math.floor(i / 48) + .5) / 27; return x < x0 || x > x1 || y < y0 || y > y1; }).sort();
+  const g = rundum.length ? rundum[rundum.length >> 1] : 255, x = stift(c);
+  x.fillStyle = `rgb(${g}, ${g}, ${g})`;
+  x.fillRect(x0 * c.width, y0 * c.height, (x1 - x0) * c.width, (y1 - y0) * c.height);
+  return anteil;
+}
+/** Steht in diesem Ausschnitt (als Signatur) gar nichts? Helligkeitsverlauf, Rauschen und Rand zählen nicht, mit `zeigerEgal` auch kein einzelner Fleck von Zeigergröße. */
+export function istLeer(s, zeigerEgal = false) {
+  let x0 = 99, x1 = -1, y0 = 99, y1 = -1;
+  for (let y = 1; y < 25; y++) for (let x = 1; x < 46; x++) {
+    const w = s[y * 48 + x];
+    if (Math.abs(w - s[y * 48 + x + 1]) <= 8 && Math.abs(w - s[y * 48 + x + 48]) <= 8) continue;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return x1 < 0 || (zeigerEgal && x1 - x0 < 4 && y1 - y0 < 9);
+}
 export function unterschied(a, b) {
   if (!a || !b) return 255;
   let s = 0;

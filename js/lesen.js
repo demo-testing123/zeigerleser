@@ -1,25 +1,60 @@
-// Texterkennung auf dem Gerät (Tesseract, Deutsch und Englisch). Das Bild verlässt das Gerät dafür nicht.
-const ORT = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.esm.min.js';
-let arbeiter = null;
+// Texterkennung auf dem Gerät. Zuerst PP-OCR (js/leser-worker.js), das auch dunkle, verrauschte und spiegelnde Bilder liest.
+// Läuft das im Browser nicht oder lässt es sich nicht laden, springt Tesseract ein.
+import { fuerTexterkennung } from './bild.js';
 
+const TESSERACT = 'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.esm.min.js';
+let erkenner = null;
+
+/** fortschritt(anteil 0..1) */
 export function bereite(fortschritt = () => {}) {
-  arbeiter ??= (async () => {
-    const modul = await import(ORT);
-    const { createWorker } = modul.default ?? modul;
-    return createWorker(['deu', 'eng'], 1, { logger: m => fortschritt(m.status, m.progress ?? 0) });
-  })().catch(e => { arbeiter = null; throw e; });
-  return arbeiter;
+  erkenner ??= ladePaddle(fortschritt)
+    .catch(e => { console.warn('PP-OCR läuft hier nicht, Tesseract springt ein:', e); return ladeTesseract(fortschritt); })
+    .catch(e => { erkenner = null; throw e; });
+  return erkenner;
 }
 
+/** Liest einen Ausschnitt. guete: 0..100, ab etwa 80 verlässlich. */
 export async function lies(canvas, ganz = false) {
-  const w = await bereite();
-  await w.setParameters({ tessedit_pageseg_mode: ganz ? '3' : '6', preserve_interword_spaces: '0' });
-  const { data } = await w.recognize(canvas);
-  return { text: saeubere(data.text), guete: Math.round(data.confidence) };
+  const e = await bereite();
+  let r;
+  try { r = await e.lies(canvas, ganz); } catch (f) {
+    if (e.name === 'tesseract') throw f;
+    console.warn('PP-OCR ausgefallen, Tesseract übernimmt:', f);
+    erkenner = ladeTesseract(() => {}).catch(g => { erkenner = null; throw g; });
+    r = await (await erkenner).lies(canvas, ganz);
+  }
+  return { text: r.guete < 25 ? '' : saeubere(r.text), guete: r.guete };          // darunter ist es geratener Buchstabensalat
+}
+
+async function ladePaddle(fortschritt) {
+  if (typeof OffscreenCanvas === 'undefined' || typeof Worker === 'undefined') throw new Error('Browser zu alt');
+  const w = new Worker(new URL('./leser-worker.js', import.meta.url), { type: 'module' }), offen = new Map();
+  let nr = 0, uhr;
+  const alleAb = e => { clearTimeout(uhr); for (const [, ab] of offen.values()) ab(e); offen.clear(); };
+  const geduld = () => { clearTimeout(uhr); uhr = setTimeout(() => alleAb(new Error('Laden dauert zu lange')), 30000); };
+  w.onmessage = ({ data: d }) => {
+    if (d.art === 'stand') { geduld(); return fortschritt(d.anteil); }
+    const p = offen.get(d.nr); offen.delete(d.nr);
+    if (d.fehler) p?.[1](new Error(d.fehler)); else p?.[0](d);
+  };
+  w.onerror = e => alleAb(new Error(e.message || 'Hintergrundprozess startet nicht'));
+  const ruf = (d, mit = []) => new Promise((ok, ab) => { offen.set(++nr, [ok, ab]); w.postMessage({ ...d, nr }, mit); });
+  geduld();
+  try { await ruf({ art: 'start' }); } catch (e) { w.terminate(); throw e; } finally { clearTimeout(uhr); }
+  return { name: 'paddle', lies: async (c, ganz) => { const bild = await createImageBitmap(c); return ruf({ art: 'lies', bild, ganz }, [bild]); } };
+}
+async function ladeTesseract(fortschritt) {
+  const modul = await import(TESSERACT), { createWorker } = modul.default ?? modul;
+  const w = await createWorker(['deu', 'eng'], 1, { logger: m => { if (/load|init/.test(m.status)) fortschritt(m.progress ?? 0); } });
+  return { name: 'tesseract', lies: async (c, ganz) => {
+    await w.setParameters({ tessedit_pageseg_mode: ganz ? '3' : '6', preserve_interword_spaces: '0' });
+    const { data } = await w.recognize(fuerTexterkennung(c));
+    return { text: data.text, guete: Math.round(data.confidence) };
+  } };
 }
 
 export function saeubere(text) {
-  return text.split('\n').map(z => z.replace(/\s+/g, ' ').trim())
+  return text.split('\n').map(z => z.replace(/\s+/g, ' ').replace(/(?<![\p{L}\p{N}])(?:[«<]c|c?¢)\)/gu, 'c)').trim())      // „c)“ wird gern als „¢)“ gelesen
     .filter(z => (z.match(/[\p{L}\p{N}]/gu) ?? []).length >= 2 || /^[A-Da-d1-9][).]?$/.test(z))
     .join('\n').trim();
 }
@@ -67,5 +102,5 @@ export function einrichtungsText({ links, rechts }) {
   const schlecht = [links > 20 && 'linke', rechts > 20 && 'rechte'].filter(Boolean);
   if (schlecht.length === 2) return 'Die Schrift ist noch nicht lesbar. Stell das Handy näher heran oder weniger schräg.';
   if (schlecht.length) return `Die ${schlecht[0]} Seite ist schlecht lesbar. Stell das Handy näher heran oder weniger schräg.`;
-  return `Fertig. ${Math.max(links, rechts) <= 15 ? 'Auch kleine Schrift ist lesbar.' : 'Normale Schrift ist lesbar, sehr kleine nicht überall.'} Schließ jetzt die Einrichtung am Laptop und lass das Handy so stehen.`;
+  return `Fertig. ${Math.max(links, rechts) <= 15 ? 'Auch kleine Schrift ist lesbar.' : 'Normale Schrift ist lesbar, sehr kleine nicht überall.'} Klick jetzt am Laptop auf „Analyse anzeigen“ und lass das Handy so stehen.`;
 }

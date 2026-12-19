@@ -5,31 +5,36 @@ Eine Web-App, die mit der Kamera einen anderen Bildschirm filmt, dem Mauszeiger 
 ## Benutzen
 
 1. Am Laptop, der gelesen werden soll, die Seite öffnen und „Es soll gelesen werden“ wählen. Er zeigt vier Marken und einen QR-Code.
-2. Den Code mit dem Handy scannen, die Kamera erlauben und das Handy schräg neben den Laptop stellen. Es muss alle vier Marken sehen.
-3. Das Handy prüft, wie klein die Schrift sein darf, und beide Geräte zeigen das Ergebnis. Steht dort „Fertig“, die Einrichtung am Laptop schließen und das Handy stehen lassen.
-4. Die Maus kurz bewegen. Bleibt der Zeiger stehen, wird dort gelesen. Antippen im Kamerabild geht auch.
-5. Sollen die Ergebnisse auf ein zweites Gerät: „Handy koppeln“ und den QR-Code mit dem Handy scannen.
+2. Den Code mit dem Handy scannen, die Kamera erlauben und das Handy schräg neben oder vor den Laptop stellen, gern auch etwas von unten. Es muss alle vier Marken sehen.
+3. Das Handy prüft, wie klein die Schrift sein darf, und beide Geräte zeigen das Ergebnis. Steht dort „Fertig“, am Laptop auf „Analyse anzeigen“ klicken und das Handy stehen lassen.
+4. Die Maus kurz bewegen. Bleibt der Zeiger stehen, wird dort gelesen. Text und Antwort erscheinen am Handy und am Laptop.
+5. Sollen die Ergebnisse zusätzlich auf ein weiteres Gerät: „Handy koppeln“ und den QR-Code mit dem Handy scannen.
+
+**Analyse am Laptop:** In Chrome und Edge öffnet sich ein kleines Fenster, das über allen anderen bleibt. Es lässt sich verschieben und vergrößern. Das Handy weiß, wo es liegt, und liest dort nicht mit. Steht die Maus darin, pausiert das Lesen. In anderen Browsern erscheint die Analyse auf der Seite selbst: Fenster neben das legen, was gelesen werden soll. Der Tab muss offen bleiben. „Neu ausrichten“ zeigt die Marken noch einmal, etwa wenn das Handy verrutscht ist.
 
 Ohne Einrichtung am Laptop geht es auch: auf dem Handy „Es filmt den anderen Bildschirm“ wählen. Die App sucht den Bildschirm dann an seiner Helligkeit, notfalls zieht man die vier Ecken von Hand.
 
-**Wie schräg?** In der Simulation blieb normale Schrift (20 Pixel) mit einer 1080p-Kamera bis etwa 50° lesbar, mit 4K bis etwa 60° (0° = genau davor). Spiegelungen und blasse Bildschirme senken die Grenze.
+**Wie schräg?** In der Simulation blieb normale Schrift (20 Pixel) mit einer 1080p-Kamera bis etwa 50° lesbar, mit 4K bis etwa 60° (0° = genau davor). Das gilt von der Seite wie von unten. Spiegelungen und blasse Bildschirme senken die Grenze.
+
+**Schlecht gelesen?** Dunkle, verrauschte oder spiegelnde Bilder sind kein großes Problem, Unschärfe schon. Das Handy fest anlehnen und quer stellen, sodass der Bildschirm das Kamerabild möglichst füllt. Ist sich die App unsicher, nimmt sie bis zu zweimal neu auf, solange die Maus ruht.
 
 Verliert die App den Zeiger, hilft am gefilmten Rechner ein großer, knallbunter Mauszeiger. Dann in den Einstellungen „An der Farbe“ wählen und den Zeiger im Kamerabild antippen.
 
 ## KI
 
-Eingerichtet wird sie auf dem Gerät, das die Antworten zeigt, am besten vor dem Aufstellen.
+Eingerichtet wird sie auf dem Handy, am besten vor dem Aufstellen. Das filmende Gerät fragt und schickt die Antworten an alle gekoppelten Geräte. Hat es keinen Zugang, fragt ein gekoppeltes Gerät, das einen hat.
 
-- **Offene KI, kostenlos:** in den Einstellungen „Kostenlos bei OpenRouter anmelden“. Bis zu 50 Fragen am Tag, 20 in der Minute. Die App fragt Gemma 4, bei Überlastung andere kostenlose Modelle. Deren Anbieter dürfen Anfragen unter Umständen speichern und zum Training nutzen.
+- **Offene KI, kostenlos:** in den Einstellungen „Kostenlos bei OpenRouter anmelden“. Bis zu 50 Fragen am Tag, 20 in der Minute. Die App fragt Gemma 4. Ist es überlastet (Fehler 503), weicht sie von selbst auf Modelle anderer Anbieter aus. Einige davon bekommen nur den erkannten Text, kein Bild. Antwortet keines, versucht sie es nach 30 Sekunden noch einmal. Deren Anbieter dürfen Anfragen unter Umständen speichern und zum Training nutzen.
 - **Claude:** API-Schlüssel aus der Claude Console eintragen. Abgerechnet wird nach Verbrauch, getrennt vom claude.ai-Abo.
 - **Ohne Zugang:** „An Claude-App teilen“ schickt Foto und Text über das Teilen-Menü des Handys. Das geht nur von Hand, Ausschnitt für Ausschnitt.
 
 ## Welche Daten wohin gehen
 
 - Kamerabild und Texterkennung bleiben auf dem filmenden Gerät.
+- Ausschnitte, Texte und Antworten liegen nur im Arbeitsspeicher der geöffneten Seite (höchstens die letzten 40) und sind nach dem Schließen weg.
 - Gekoppelte Geräte sprechen verschlüsselt direkt miteinander (WebRTC). PeerJS stellt den Kontakt her und leitet verschlüsselt weiter, wenn das Netz keine direkte Verbindung zulässt.
 - An die gewählte KI (OpenRouter und dessen Modellanbieter oder Anthropic) gehen nur der Ausschnitt, der gelesene Text und eigene Rückfragen, und nur mit eingerichtetem Zugang.
-- Bibliotheken, Schrift und Sprachdaten kommen mit fester Version von cdn.jsdelivr.net.
+- Bibliotheken und Schrift kommen mit fester Version von cdn.jsdelivr.net, die Modelle der Texterkennung (PP-OCR, rund 10 MB, einmalig) mit Prüfsumme von huggingface.co.
 
 ## Entwickeln
 
@@ -45,7 +50,9 @@ Danach `http://localhost:8778/` öffnen. `test.html` prüft Entzerrung, Zeigerve
 |---|---|
 | `js/bild.js` | Bildschirm und Einrichtungsmarken finden, entzerren, Ausschnitt an Textlücken ausrichten |
 | `js/zeiger.js` | Mauszeiger verfolgen, nach Bewegung oder Farbe |
-| `js/lesen.js` | Texterkennung mit Tesseract, Fragen erkennen, Schriftprobe |
+| `js/zeigerfrei.js` | Text unter dem Mauszeiger aus früheren Aufnahmen ergänzen |
+| `js/lesen.js` | Texterkennung wählen (PP-OCR, ersatzweise Tesseract), Fragen erkennen, Schriftprobe |
+| `js/leser-worker.js` | PP-OCR im Hintergrund: Zeilen finden und lesen |
 | `js/ki.js` | Anfragen an offene Modelle (OpenRouter) und Claude |
 | `js/anmelden.js` | Anmeldung bei OpenRouter |
 | `js/verbindung.js` | Kopplung der Geräte, QR-Code |

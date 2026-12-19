@@ -42,7 +42,7 @@ export async function oeffne({ kennung, geheim, melde, beiNachricht }) {
         if (!gaeste.has(c)) {
           if (d?.art !== 'hallo' || d.geheim !== geheim) return c.close();
           clearTimeout(frist); gaeste.add(c); c.send({ art: 'willkommen' }); melde(gaeste.size, 'verbunden');
-        } else beiNachricht(d);
+        } else if (d?.art === 'puls') c.send({ art: 'puls' }); else beiNachricht(d);
       });
       const weg = () => { clearTimeout(frist); if (gaeste.delete(c)) melde(gaeste.size, gaeste.size ? 'verbunden' : 'bereit'); };
       c.on('close', weg); c.on('error', weg);
@@ -57,8 +57,11 @@ export async function oeffne({ kennung, geheim, melde, beiNachricht }) {
   };
   start();
   return {
+    /** Liefert, ob jemand da war. */
     sende(d, entbehrlich = false) {
-      for (const c of gaeste) if (c.open && !(entbehrlich && (c.dataChannel?.bufferedAmount ?? 0) > 120000)) c.send(d);
+      let da = false;
+      for (const c of gaeste) if (c.open && !(entbehrlich && (c.dataChannel?.bufferedAmount ?? 0) > 120000)) { c.send(d); da = true; }
+      return da;
     },
     schliesse() { zu = true; clearTimeout(warte); peer.destroy(); },
   };
@@ -67,8 +70,8 @@ export async function oeffne({ kennung, geheim, melde, beiNachricht }) {
 /** Handy-Seite: verbindet sich und versucht es nach Abbrüchen von selbst erneut. */
 export async function verbinde({ kennung, geheim, melde, beiNachricht }) {
   await skript(PEER);
-  let peer, c, zu = false, warte, puls = 0;
-  const nochmal = () => { if (zu) return; melde('sucht'); clearTimeout(warte); warte = setTimeout(start, 3000); };
+  let peer, c, zu = false, warte, puls = 0, versuche = 0;
+  const nochmal = () => { if (zu) return; melde('sucht'); clearTimeout(warte); warte = setTimeout(start, Math.min(15000, 3000 * 1.4 ** versuche++)); };
   const start = () => {
     if (zu) return;
     peer?.destroy();
@@ -76,16 +79,17 @@ export async function verbinde({ kennung, geheim, melde, beiNachricht }) {
     p.on('open', () => {
       c = p.connect('zeigerleser-' + kennung, { reliable: true });
       c.on('open', () => c.send({ art: 'hallo', geheim }));
-      c.on('data', d => { puls = Date.now(); if (d?.art === 'willkommen') melde('verbunden'); else beiNachricht(d); });
+      c.on('data', d => { puls = Date.now(); if (d?.art === 'willkommen') { versuche = 0; melde('verbunden'); } else if (d?.art !== 'puls') beiNachricht(d); });
       c.on('close', () => p === peer && nochmal());
       c.on('iceStateChanged', s => { if (s === 'failed' && p === peer) nochmal(); });
     });
     p.on('error', () => p === peer && nochmal());
   };
   melde('sucht'); start();
-  const waechter = setInterval(() => { if (puls && Date.now() - puls > 15000) { puls = 0; nochmal(); } }, 5000);
+  // Lebenszeichen: Die Gegenseite antwortet auf jedes, auch wenn ihr Tab im Hintergrund liegt
+  const waechter = setInterval(() => { if (puls && c?.open) c.send({ art: 'puls' }); if (puls && Date.now() - puls > 15000) { puls = 0; nochmal(); } }, 5000);
   return {
-    sende(d) { if (c?.open) c.send(d); },
+    sende(d) { if (!c?.open) return false; c.send(d); return true; },
     schliesse() { zu = true; clearTimeout(warte); clearInterval(waechter); peer?.destroy(); },
   };
 }
