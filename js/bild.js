@@ -419,7 +419,12 @@ export function findeMarken(quelle, qb, qh, maxKante = 1280) {
     if (fl > wert) { wert = fl; best = e; }
   }
   if (wert < b * h * .015) return null;
-  const m = matrix(best.map(q => ({ x: q.x / b, y: q.y / h }))), { a, b: c } = MARKEN;
-  const u = a / (1 - 2 * a), v = c / (1 - 2 * c);
+  const m = matrix(best.map(q => ({ x: q.x / b, y: q.y / h }))), { a, b: c, s } = MARKEN;
+  const u = a / (1 - 2 * a), v = c / (1 - 2 * c), halb = s / 2 / (1 - 2 * c);
+  // Passt die Größe der Marken zu ihrem Abstand? Buchstaben können zufällig dasselbe Muster zeigen, sind dafür aber viel zu klein.
+  for (const [i, [x, y]] of [[0, 0], [1, 0], [1, 1], [0, 1]].entries()) {
+    const o = punkt(m, x, y - halb), z = punkt(m, x, y + halb), soll = Math.hypot((o.x - z.x) * b, (o.y - z.y) * h);
+    if (!(best[i].hoch > soll / 1.7 && best[i].hoch < soll * 1.7)) return null;
+  }
   return [punkt(m, -u, -v), punkt(m, 1 + u, -v), punkt(m, 1 + u, 1 + v), punkt(m, -u, 1 + v)];
 }

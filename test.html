@@ -166,6 +166,9 @@ await pause();
   x.setTransform(1, 0, 0, 1000 / 900, 0, 0); zeichneSeite(x, SEITEN[0]); x.setTransform(1, 0, 0, 1, 0, 0);
   const normal = film.nimm(s, { rauschen: 5 });
   pruefe('Normale Seite wird nicht für Marken gehalten', !B.findeMarken(normal, 1920, 1080));
+  { const k = B.leinwand(1920, 1080), kx = B.stift(k); kx.fillStyle = '#fff'; kx.fillRect(0, 0, 1920, 1080);      // vier winzige Muster, wie sie in unscharfer Schrift zufällig vorkommen
+    for (const [mx, my] of [[500, 300], [1300, 300], [1300, 800], [500, 800]]) for (const [g, f] of [[35, '#000'], [25, '#fff'], [15, '#000']]) { kx.fillStyle = f; kx.fillRect(mx - g / 2, my - g / 2, g, g); }
+    pruefe('Buchstaben, die zufällig wie Marken aussehen, lösen kein neues Einrichten aus', !B.findeMarken(k, 1920, 1080)); }
   const h = B.findeBildschirm(normal, 1920, 1080);
   pruefe('Schräger Bildschirm wird auch ohne Marken gefunden', h && weit(h, wahr.ecken) < .012, h ? `${(weit(h, wahr.ecken) * 100).toFixed(2)} % daneben` : 'nicht gefunden');
   await pause();
@@ -187,19 +190,21 @@ await pause();
 }
 
 // --- Kamera zittert, und die Seite wechselt: Schrift darf nicht als Mauszeiger gelten
-function zitterlauf(Finder) {
+// Rauschen und Zittern kommen aus einem festen Würfel: jeder Lauf ist wiederholbar
+function zitterlauf(Finder, saat) {
   const form = 1.6, w = schraegeEcken({ winkel: 20, hoch: -28, form, qb: 1280, qh: 720 }), f = new Film(w.ecken, 1280, 720, 1600, 1000), arbeit = new B.Arbeitsbild(), s = B.leinwand(1600, 1000), x = B.stift(s), k = B.leinwand(1280, 720), kx = B.stift(k);
-  let finder, saat = 5, da = 0, n = 0; const z = () => (saat = saat * 16807 % 2147483647) / 2147483647 * 2 - 1, wege = [[0, [900, 800], [430, 262]], [0, [430, 262], [760, 730]], [1, [760, 730], [610, 268]]];
+  const echt = Math.random; Math.random = () => (saat = saat * 16807 % 2147483647) / 2147483647;
+  let finder, da = 0, n = 0; const z = () => Math.random() * 2 - 1, wege = [[0, [900, 800], [430, 262]], [0, [430, 262], [760, 730]], [1, [760, 730], [610, 268]]];
   wege.forEach(([seite, von, nach], r) => { for (let i = 0; i < 44; i++) {
     const t = Math.max(0, Math.min(1, (i - 5) / 16)), zx = von[0] + (nach[0] - von[0]) * t, zy = von[1] + (nach[1] - von[1]) * t;
     x.fillStyle = '#fff'; x.fillRect(0, 0, 1600, 1000); zeichneSeite(x, SEITEN[seite]); zeichneZeiger(x, zx, zy, 1.6); kx.drawImage(f.nimm(s, { rauschen: 5 }), z(), z());
     const a = arbeit.hole(k, 1280, 720, w.ecken, form); finder ??= new Finder(a.b, a.h); const e = finder.schritt(a.grau, (r * 44 + i) * 70);
     if (r && i > 32) { n++; if (e.zustand === 'ruht' && e.x != null && Math.hypot(e.x - zx / 1600, e.y - zy / 1000) < .035) da++; }
   } });
-  return da / n;
+  Math.random = echt; return da / n;
 }
 window.zitterlauf = zitterlauf;
-{ const q = zitterlauf(BewegungsFinder); pruefe('Zitternde Kamera und neue Seite: Der Zeiger bleibt gefunden', q > .9, `${(q * 100).toFixed(0)} % der Bilder`); }
+{ const q = [5, 1078, 2055, 5963].map(s => zitterlauf(BewegungsFinder, s)); pruefe('Zitternde Kamera und neue Seite: Der Zeiger bleibt gefunden und gilt als ruhend', Math.min(...q) > .9, `${q.map(v => (v * 100).toFixed(0)).join(' / ')} % der Bilder in vier Läufen`); }
 
 // --- Text unter dem Mauszeiger
 {

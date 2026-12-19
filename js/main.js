@@ -206,7 +206,7 @@ function verfolge(t) {
 }
 
 // --- Einrichten am Laptop --------------------------------------------------------------------------
-let seiteNeu = false, kamera = null;
+let seiteNeu = false, kamera = null, verdacht = null;
 const weitester = (a, b) => Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)));
 
 /** Handy: hält nach den vier Marken Ausschau. Tauchen sie später wieder auf, richtet es sich neu ein. */
@@ -217,7 +217,12 @@ function pruefeMarken(t) {
   if (kamera?.stelltEin(t)) return;
   markenSuche = t; seiteNeu = false;
   const neu = B.findeMarken(quelle.el, quelle.b, quelle.h);
-  if (!neu) { kamera?.verfehlt(t); return; }
+  if (!neu) { verdacht = null; kamera?.verfehlt(t); return; }
+  if (!offen) {                                                                 // mitten im Betrieb: erst glauben, wenn sie zweimal an derselben Stelle stehen
+    const erst = verdacht; verdacht = neu; seiteNeu = true;
+    if (!erst || weitester(erst, neu) > .02) return;
+  }
+  verdacht = null;
   if (kamera?.passeAn(neu, t)) { melde('Marken gefunden. Ich zoome näher heran …', 0); return; }
   kamera?.getroffen();
   const weit = weitester(ecken, neu);

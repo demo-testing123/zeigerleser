@@ -52,9 +52,11 @@ class Finder {
     if (alt) {
       const weg = Math.hypot(x - alt.x, y - alt.y), dt = Math.max(1, t - alt.t);
       if (weg < 1.5) return;
+      // Zittert die Kamera, zittert die gefundene Stelle mit. Erst wer sich merklich vom Ort des Anhaltens entfernt, hat sich bewegt.
+      if (Math.hypot(x - this.anker.x, y - this.anker.y) < Math.max(2, this.b * .012)) { if (t - this.zuletzt < 250) { alt.x = x; alt.y = y; } return; }
       this.tempo = t - alt.t < 300 ? { x: (x - alt.x) / dt, y: (y - alt.y) / dt } : { x: 0, y: 0 };
     }
-    this.pos = { x, y, t }; this.zuletzt = t;
+    this.pos = { x, y, t }; this.anker = { x, y }; this.zuletzt = t;
   }
   ergebnis(t, mehr = {}) {
     const ruhe = t - this.zuletzt;
@@ -65,7 +67,7 @@ class Finder {
     };
   }
   /** Von Hand gesetzt, etwa durch Antippen. */
-  setzeHand(x, y, t) { this.pos = { x: x * this.b, y: y * this.h, t }; this.zuletzt = t; this.tempo = { x: 0, y: 0 }; }
+  setzeHand(x, y, t) { this.pos = { x: x * this.b, y: y * this.h, t }; this.anker = { ...this.pos }; this.zuletzt = t; this.tempo = { x: 0, y: 0 }; }
 }
 
 export class BewegungsFinder extends Finder {
@@ -78,7 +80,7 @@ export class BewegungsFinder extends Finder {
     this.min = new Float32Array(n); this.max = new Float32Array(n); this.zw = new Float32Array(n); this.zw2 = new Float32Array(n);
     this.vmin = new Float32Array(n); this.vmax = new Float32Array(n);
     this.glatt = new Uint8Array(n);
-    this.spuren = []; this.wechselSeit = 0; this.ruhigeBilder = 0; this.geaendert = false; this.belegt = 0;
+    this.spuren = []; this.wechselSeit = 0; this.ruhigeBilder = 0; this.geaendert = false; this.belegt = 0; this.kraft = 0;
   }
   neu(g) {
     this.belegt = 0;
@@ -198,15 +200,15 @@ export class BewegungsFinder extends Finder {
     }
     // Nur ein Teil der Seite ist neu (nächste Frage, aufgeklapptes Menü): weiter verfolgen, danach melden
     if (belegt > zellen * .012) this.geaendert = true;
+    const mobil = flecken.filter(f => f.masse > 60 && f.regung > f.masse * .25 && f.n <= 90
+      && f.x1 - f.x0 < zb * .16 && f.y1 - f.y0 < zh * .22);
+    // Regt sich viel, nur einem Fleck folgen, der so kräftig ist wie der Zeiger und in seiner Nähe liegt
+    const viel = this.geaendert && unruhig > zellen * .012;
+    this.#verfolge(!viel ? mobil : this.pos && this.kraft ? mobil.filter(f => !this.#schwach(f) && Math.hypot(f.x - this.pos.x, f.y - this.pos.y) < b * .12) : [], t);
     if (this.geaendert) {
       this.ruhigeBilder = unruhig < zellen * .003 ? this.ruhigeBilder + 1 : 0;
       if (this.ruhigeBilder >= 4) { this.neu(g); return this.ergebnis(t, { stabil: true }); }
-      if (unruhig > zellen * .012) return this.ergebnis(t);
     }
-
-    const mobil = flecken.filter(f => f.masse > 60 && f.regung > f.masse * .25 && f.n <= 90
-      && f.x1 - f.x0 < zb * .16 && f.y1 - f.y0 < zh * .22);
-    this.#verfolge(mobil, t);
     return this.ergebnis(t);
   }
 
@@ -218,6 +220,12 @@ export class BewegungsFinder extends Finder {
     }
     return s;
   }
+  // Viel blasser als der Zeiger bisher: wahrscheinlich nur flimmernde Schrift
+  #schwach({ x, y }) { return this.#deckung(x, y) < this.kraft * .25; }
+  #nimm({ x, y }, t) {
+    this.setze(x, y, t); this.belegt = this.#deckung(x, y); this.spuren = [];
+    if (this.zuletzt === t) this.kraft += (this.belegt - this.kraft) * (this.kraft ? .2 : 1);
+  }
   #verfolge(mobil, t) {
     const reich = this.b * .35;
     if (this.pos && t - this.zuletzt < 450) {
@@ -228,11 +236,11 @@ export class BewegungsFinder extends Finder {
       for (const f of mobil) {
         const zurAlten = Math.hypot(f.x - this.pos.x, f.y - this.pos.y);
         if (mobil.length > 1 && zurAlten < 3) continue;
-        if (zurAlten > 12 && steht) continue;
+        if (zurAlten > 12 && (this.#schwach(f) || (steht && this.#deckung(f.x, f.y) < this.kraft * .5))) continue;
         const d = Math.min(Math.hypot(f.x - vx, f.y - vy), zurAlten + 6) - Math.min(20, f.masse / 60);
         if (zurAlten < reich && d < wert) { wert = d; best = f; }
       }
-      if (best) { this.setze(best.x, best.y, t); this.belegt = this.#deckung(best.x, best.y); this.spuren = []; return; }
+      if (best) { this.#nimm(best, t); return; }
     }
     const neu = [];
     for (const f of mobil) {
@@ -243,12 +251,12 @@ export class BewegungsFinder extends Finder {
         const drauf = this.marke[Math.floor(s.y / Z) * this.zb + Math.floor(s.x / Z)] === f.nr;
         const frei = this.#deckung(s.x, s.y) < s.deckung * .4;
         if (!(frei || (drauf && f.n <= s.n * 1.4 + 1 && f.regung > f.masse * .45))) continue;
-        if (!spur || s.treffer > spur.treffer) spur = { treffer: s.treffer, weg: s.weg + d };
+        if (!spur || s.treffer > spur.treffer) spur = { treffer: s.treffer, weg: s.weg + d, von: s.von };
       }
-      neu.push({ x: f.x, y: f.y, n: f.n, t, deckung: this.#deckung(f.x, f.y), treffer: spur ? spur.treffer + 1 : 0, weg: spur ? spur.weg : 0 });
+      neu.push({ x: f.x, y: f.y, n: f.n, t, deckung: this.#deckung(f.x, f.y), treffer: spur ? spur.treffer + 1 : 0, weg: spur ? spur.weg : 0, von: spur?.von ?? { x: f.x, y: f.y } });
     }
-    const sicher = neu.filter(s => s.treffer >= 2 && s.weg > 6).sort((a, c) => c.treffer - a.treffer || c.weg - a.weg)[0];
-    if (sicher) { this.setze(sicher.x, sicher.y, t); this.belegt = sicher.deckung; this.spuren = []; return; }
+    const sicher = neu.filter(s => s.weg > 6 && (this.#schwach(s) ? s.treffer >= 4 && Math.hypot(s.x - s.von.x, s.y - s.von.y) > s.weg * .6 : s.treffer >= 2)).sort((a, c) => c.treffer - a.treffer || c.weg - a.weg)[0];
+    if (sicher) { this.#nimm(sicher, t); return; }
     this.spuren = neu.concat(this.spuren.filter(s => t - s.t < 350)).slice(0, 40);
   }
 }
