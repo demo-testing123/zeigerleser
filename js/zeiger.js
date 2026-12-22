@@ -15,7 +15,11 @@ class Finder {
     this.marke = new Int16Array(zn); this.stapel = new Int32Array(zn);
     this.pos = null; this.tempo = { x: 0, y: 0 }; this.zuletzt = -1e9; this.versatz = { x: 0, y: 0 };
     this.aus = null;              // Feld { u0, v0, u1, v1 }, das nicht zählt: die eigene Anzeige auf dem gefilmten Bildschirm
+    this.dt = 70; this.tVor = null;  // Abstand der Bilder, gemittelt: Auf langsamen Handys kommen weniger Bilder je Sekunde
   }
+  takt(t) { if (this.tVor != null && t > this.tVor) this.dt += (Math.min(1500, t - this.tVor) - this.dt) * .2; this.tVor = t; }
+  /** Zeitfenster, das mindestens ms lang ist und mindestens gut zwei Bildabstände umfasst. */
+  fenster(ms) { return Math.max(ms, 2.5 * this.dt); }
   leere() { for (const f of [this.masse, this.mx, this.my, this.regung]) f.fill(0); }
 
   blende() {
@@ -54,7 +58,7 @@ class Finder {
       if (weg < 1.5) return;
       // Zittert die Kamera, zittert die gefundene Stelle mit. Erst wer sich merklich vom Ort des Anhaltens entfernt, hat sich bewegt.
       if (Math.hypot(x - this.anker.x, y - this.anker.y) < Math.max(2, this.b * .012)) { if (t - this.zuletzt < 250) { alt.x = x; alt.y = y; } return; }
-      this.tempo = t - alt.t < 300 ? { x: (x - alt.x) / dt, y: (y - alt.y) / dt } : { x: 0, y: 0 };
+      this.tempo = t - alt.t < this.fenster(300) ? { x: (x - alt.x) / dt, y: (y - alt.y) / dt } : { x: 0, y: 0 };
     }
     this.pos = { x, y, t }; this.anker = { x, y }; this.zuletzt = t;
   }
@@ -71,8 +75,10 @@ class Finder {
 }
 
 export class BewegungsFinder extends Finder {
-  constructor(b, h) {
+  /** o.grund: Mindestabstand zum Hintergrund, o.masse: Mindestgewicht eines Flecks, o.zelle: einer Zelle. */
+  constructor(b, h, o = {}) {
     super(b, h);
+    this.o = { grund: 12, masse: 60, zelle: 24, ...o };
     const n = b * h;
     this.n = n; this.grund = null;
     this.rausch = new Float32Array(n).fill(2); this.still = new Uint8Array(n);
@@ -132,6 +138,7 @@ export class BewegungsFinder extends Finder {
   }
 
   schritt(roh, t) {
+    this.takt(t);
     const { b, h } = this, g = this.#weich(roh);
     if (!this.grund) { this.neu(g); return this.ergebnis(t); }
     const prof = this.#profile(g);
@@ -162,7 +169,7 @@ export class BewegungsFinder extends Finder {
       for (let x = rand, i = y * b + rand; x < b - rand; x++, i++) {
         const w = j[i], v = w - licht, f = duldsam ? (w > vmax[i] ? w - vmax[i] : w < vmin[i] ? vmin[i] - w : 0) : Math.abs(w - vor[i]);
         const d = v > max[i] ? v - max[i] : v < min[i] ? min[i] - v : 0;
-        const ueber = d - 12 - 2.5 * rausch[i];
+        const ueber = d - this.o.grund - 2.5 * rausch[i];
         if (ueber > 0) {
           const zx = Math.floor(x / Z);
           if (zx < zb) {
@@ -183,7 +190,7 @@ export class BewegungsFinder extends Finder {
     vor.set(j);
 
     this.blende();
-    const flecken = this.flecken(24);
+    const flecken = this.flecken(this.o.zelle);
     let belegt = 0, unruhig = 0;
     for (const f of flecken) { belegt += f.n; if (f.regung > f.masse * .3) unruhig += f.n; }
     const zellen = zb * zh;
@@ -200,7 +207,7 @@ export class BewegungsFinder extends Finder {
     }
     // Nur ein Teil der Seite ist neu (nächste Frage, aufgeklapptes Menü): weiter verfolgen, danach melden
     if (belegt > zellen * .012) this.geaendert = true;
-    const mobil = flecken.filter(f => f.masse > 60 && f.regung > f.masse * .25 && f.n <= 90
+    const mobil = flecken.filter(f => f.masse > this.o.masse && f.regung > f.masse * .25 && f.n <= 90
       && f.x1 - f.x0 < zb * .16 && f.y1 - f.y0 < zh * .22);
     // Regt sich viel, nur einem Fleck folgen, der so kräftig ist wie der Zeiger und in seiner Nähe liegt
     const viel = this.geaendert && unruhig > zellen * .012;
@@ -228,7 +235,7 @@ export class BewegungsFinder extends Finder {
   }
   #verfolge(mobil, t) {
     const reich = this.b * .35;
-    if (this.pos && t - this.zuletzt < 450) {
+    if (this.pos && t - this.zuletzt < this.fenster(450)) {
       const dt = Math.min(200, t - this.pos.t), vx = this.pos.x + this.tempo.x * dt, vy = this.pos.y + this.tempo.y * dt;
       // Steht an der alten Stelle noch etwas, ist der Zeiger nicht weg: Dann flimmert anderswo nur Schrift
       const steht = this.belegt > 60 && this.#deckung(this.pos.x, this.pos.y) > this.belegt * .5;
@@ -247,7 +254,7 @@ export class BewegungsFinder extends Finder {
       let spur = null;
       for (const s of this.spuren) {
         const d = Math.hypot(f.x - s.x, f.y - s.y);
-        if (t - s.t > 350 || d < 2.5 || d > reich) continue;
+        if (t - s.t > this.fenster(350) || d < 2.5 || d > reich) continue;
         const drauf = this.marke[Math.floor(s.y / Z) * this.zb + Math.floor(s.x / Z)] === f.nr;
         const frei = this.#deckung(s.x, s.y) < s.deckung * .4;
         if (!(frei || (drauf && f.n <= s.n * 1.4 + 1 && f.regung > f.masse * .45))) continue;
@@ -257,7 +264,7 @@ export class BewegungsFinder extends Finder {
     }
     const sicher = neu.filter(s => s.weg > 6 && (this.#schwach(s) ? s.treffer >= 4 && Math.hypot(s.x - s.von.x, s.y - s.von.y) > s.weg * .6 : s.treffer >= 2)).sort((a, c) => c.treffer - a.treffer || c.weg - a.weg)[0];
     if (sicher) { this.#nimm(sicher, t); return; }
-    this.spuren = neu.concat(this.spuren.filter(s => t - s.t < 350)).slice(0, 40);
+    this.spuren = neu.concat(this.spuren.filter(s => t - s.t < this.fenster(350))).slice(0, 40);
   }
 }
 

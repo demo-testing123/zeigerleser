@@ -347,7 +347,7 @@ pruefe('Nichts oder unsicher erkannt: Die KI bekommt das Bild trotzdem und soll 
 // --- Text
 pruefe('Fragen werden erkannt', ['Welcher Planet ist der Sonne am nächsten?', '3. Berechne den Flächeninhalt', 'Frage 4: Nenne zwei Beispiele', 'What is the capital of France?'].every(enthaeltFrage));
 pruefe('Normaler Text ist keine Frage', ['Das Wetter wird morgen schön.', 'Willkommen auf der Startseite', 'Wasser kocht bei 100 Grad.', 'Fragestunde am Montag'].every(t => !enthaeltFrage(t)));
-pruefe('… eine Quiz-Nummer allein schon', enthaeltFrage('Frage 3\nFrage 4') && enthaeltFrage('Hinweis\nAufgabe 12') && !enthaeltFrage('Frage 3 von 20 beantwortet'));
+pruefe('… eine Quiz-Nummer allein schon, auch mit schlecht gelesenem Rest', enthaeltFrage('Frage 3\nFrage 4') && enthaeltFrage('Hinweis\nAufgabe 12') && enthaeltFrage('Frage 4 be') && !enthaeltFrage('Frage 3 von 20 beantwortet') && !enthaeltFrage('Frage markieren') && !enthaeltFrage('Fragestunde 3'));
 pruefe('Gleicher Text trotz Lesefehler', aehnlich('Wie viele Beine hat eine Spinne a) sechs b) acht', 'Wie viele Beine hat eine Spinnc a) sechs b) acht') > .7 && aehnlich('Wie viele Beine', 'Aus welchen Teilchen') < .2);
 pruefe('Krümel werden entfernt', saeubere(' |  \nHallo   Welt\n~ .\n') === 'Hallo Welt');
 pruefe('„c)“ bleibt „c)“', saeubere('a) Venus b) Merkur ¢) Mars') === 'a) Venus b) Merkur c) Mars' && saeubere('b) acht «c) zehn c¢) elf') === 'b) acht c) zehn c) elf');

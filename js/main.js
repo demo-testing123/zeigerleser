@@ -164,9 +164,6 @@ function richtungStand() {
   return richtung;
 }
 const ohneMarken = () => !eingerichtet && !eckModus && !!quelle;
-/** Noch nicht sicher, ob die Drehung stimmt. Dann nicht lesen, sonst gingen quer liegende Ausschnitte an Claude; außer der
- *  Lagesensor hat die Richtung schon bestätigt. Nach sechs vergeblichen Versuchen (etwa keine Schrift zu sehen) trotzdem. */
-const richtungOffen = () => ohneMarken() && richtungStand().gedreht && !richtung.fertig && !richtung.sicher && richtung.versuche < 6;
 async function pruefeRichtung(t) {
   if (!ohneMarken() || richtungLaeuft) return;
   const stand = richtungStand();
@@ -183,7 +180,7 @@ async function pruefeRichtung(t) {
     const messe = async () => {
       const w = [];
       for (const k of [0, 2, zurueck]) {                                           // so wie jetzt, andersherum, ungedreht
-        const q = B.drehe(basis, k), r = await lies(B.entzerre(quelle.el, quelle.b, quelle.h, q, { u0: 0, v0: 0, u1: 1, v1: 1 }, 1800, formVon(q)), true);
+        const q = B.drehe(basis, k), r = await lies(B.entzerre(quelle.el, quelle.b, quelle.h, q, { u0: 0, v0: 0, u1: 1, v1: 1 }, 1100, formVon(q)), true);      // genügt, gemessen an echten Bildern
         w[k] = (r.text.match(/\p{L}/gu) ?? []).length * Math.max(0, r.guete) / 100;      // gelesene Buchstaben, gewichtet mit der Sicherheit
       }
       const [k, a, b] = [0, 2, zurueck].sort((i, j) => w[j] - w[i]);
@@ -236,7 +233,17 @@ function schleife() {
       zeichneOben();
     }
   } catch (e) { console.error(e); }
+  const dauer = performance.now() - t; durchgang += (Math.min(1000, dauer) - durchgang) * .1;
+  globalThis.__zlTakt?.push(Math.round(dauer), feinStufe);                // nur für Tests: Dauer eines Durchgangs, Stufe
   setTimeout(schleife, Math.max(8, 70 - (performance.now() - t)));
+}
+/** Feine Stufen für die Suche ohne Marken. Ist das Handy zu langsam, eine Stufe gröber: lieber genug Bilder je Sekunde. */
+const FEIN = [1280 * 720, 1024 * 576, 800 * 450];
+let feinStufe = 0, stufeSeit = 0, durchgang = 70;
+function passeFeinAn(t) {
+  if (t - stufeSeit < 4000) return;
+  if (durchgang > 160 && feinStufe < FEIN.length - 1) { feinStufe++; stufeSeit = t; }
+  else if (feinStufe > 0 && durchgang * FEIN[feinStufe - 1] / FEIN[feinStufe] < 110) { feinStufe--; stufeSeit = t; }
 }
 function verfolge(t) {
   if (t - markenZeit < 2500) { lage('Einrichten'); finder = null; letzte = null; gelesen = true; return; }
@@ -247,11 +254,16 @@ function verfolge(t) {
     const { r } = rohfeld(einst.bereich), weit = .22 * (r.v1 - r.v0) + .03;             // Platz, falls der Ausschnitt an eine Lücke rückt
     scharf.fange(quelle.el, quelle.b, quelle.h, ecken, { u0: -.02, u1: 1.02, v0: r.v0 - weit, v1: r.v1 + weit }, { u: (letzte.x ?? .5) + letzte.versatz.x, v: (letzte.y ?? .5) + letzte.versatz.y }, t);
   }
+  // Ohne Marken zeigt das ganze Kamerabild auch Rand und Tisch, und der Mauszeiger hebt sich im echten Kamerabild kaum ab
+  // (gemessen: Füllung etwa 20 heller, Rand etwa 35 dunkler als die Seite). Dann feiner hinsehen und empfindlicher suchen.
+  const fein = rolle === 'kamera' && !eingerichtet;
+  if (fein) passeFeinAn(t);
+  arbeit.flaeche = fein ? FEIN[feinStufe] : 640 * 360;
   const a = arbeit.hole(quelle.el, quelle.b, quelle.h, ecken, form());
-  const nachFarbe = rolle === 'kamera' && einst.suche === 'farbe' && einst.farbe, art = nachFarbe ? 'farbe' + einst.farbe : 'bewegung';
+  const nachFarbe = rolle === 'kamera' && einst.suche === 'farbe' && einst.farbe, art = nachFarbe ? 'farbe' + einst.farbe : fein ? 'bewegung-fein' : 'bewegung';
   if (!finder || finder.b !== a.b || finder.h !== a.h || finderArt !== art) {
     const alt = finder?.pos && { x: finder.pos.x / finder.b, y: finder.pos.y / finder.h };
-    finder = nachFarbe ? new FarbFinder(a.b, a.h, einst.farbe) : new BewegungsFinder(a.b, a.h);
+    finder = nachFarbe ? new FarbFinder(a.b, a.h, einst.farbe) : new BewegungsFinder(a.b, a.h, fein ? { grund: 4, masse: 30, zelle: 12 } : {});
     finderArt = art;
     if (alt) finder.setzeHand(alt.x, alt.y, t - 1000);
   }
@@ -600,7 +612,6 @@ async function besserLesen(auf, l) {
 async function lese(vonHand = false) {
   if (!quelle || rolle === 'start' || !filmt()) return;
   if (liest) { wartet = { vonHand: vonHand || !!wartet?.vonHand }; return; }
-  if (!vonHand && richtungOffen()) return;                          // erst das Bild aufrichten
   liest = true;
   let auf = null;
   try {

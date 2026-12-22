@@ -71,7 +71,7 @@ export function schaetze(ecken, qb, qh) {
 export class Arbeitsbild {
   constructor(flaeche = 640 * 360) { this.flaeche = flaeche; this.kennung = ''; }
   hole(quelle, qb, qh, ecken, form = schaetze(ecken, qb, qh).form) {
-    const kennung = [qb, qh, form, ...ecken.flatMap(e => [e.x, e.y])].join();
+    const kennung = [qb, qh, form, this.flaeche, ...ecken.flatMap(e => [e.x, e.y])].join();
     if (kennung !== this.kennung) this.#plane(kennung, qb, qh, ecken, form);
     const { x0, y0, sb, sh, kb, kh } = this.feld;
     this.ctx.drawImage(quelle, x0, y0, sb, sh, 0, 0, kb, kh);

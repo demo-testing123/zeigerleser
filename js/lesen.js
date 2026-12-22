@@ -98,8 +98,9 @@ const FRAGEWORT = /^(?:[\p{N}]+[.):]?\s*|(?:frage|aufgabe|question|task)\s*[\p{N
 
 /** Steckt im Text eine Frage oder Aufgabe? */
 const istFrage = z => /\p{L}{2,}.*\?/u.test(z) || FRAGEWORT.test(z.trim());
-/** Auch eine Quiz-Nummer wie „Frage 3“ zählt: Liest die Texterkennung schräg nur die Überschrift, liest Claude den Rest im Bild. */
-export const enthaeltFrage = text => text.split('\n').some(z => istFrage(z) || /^\s*(frage|aufgabe|question)\s*\d{1,3}\s*$/i.test(z));
+/** Auch eine Quiz-Nummer wie „Frage 3“ zählt, ebenso eine Zeile, die damit anfängt („Frage 4 be…“): Liest die Texterkennung
+ *  nur die Überschrift oder den Rest schlecht, liest Claude die Frage im Bild. „Frage 3 von 20“ ist eine Fortschrittsanzeige. */
+export const enthaeltFrage = text => text.split('\n').some(z => istFrage(z) || /^\s*(frage|aufgabe|question)\s*\d{1,3}\b(?!\s*(von|of|\/)\s*\d)/i.test(z));
 /** Die Frage, bei der die Maus steht: auf ihr selbst oder auf den Antworten darunter. zeilen: von oben nach unten, y und h in Anteilen der Bildhöhe */
 export function frageBei(zeilen, y) {
   const fragen = zeilen.map((z, i) => ({ ...z, i })).filter(z => istFrage(z.text));
