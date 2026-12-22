@@ -364,7 +364,7 @@ try {
   {
     ohnePause(); let n = 0; const l4 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet ist der Sonne am nächsten?', guete: 95, x: .5, y: .5 };
     const f = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l4, knapp: true, ...ohneNetz, abruf: async () => { n++; return fehlschlag(503); } }).catch(e => e.message);
-    pruefe('Mit Claude als Ersatz gibt die kostenlose KI nach zwei Ausfällen auf', n === 2 && /überlastet/.test(f), `${n} Anfragen`);
+    pruefe('Mit Claude als Ersatz gibt die kostenlose KI nach zwei Ausfällen auf und nennt je Modell den Grund', n === 2 && /^Kostenlose KI fällt aus: gemma-4-31b-it ist überlastet, nemotron-3\.5-lightning ist überlastet\.$/.test(f), f);
     let weg; const gezeigt = [], antwort = z => async (u, o) => { weg = { u, ...JSON.parse(o.body) }; return new Response(z.map(d => JSON.stringify(d) + '\n').join('')); };
     const c = await frageHelfer({ lesung: l4, eigene: 'Und warum?', bisher: 'Merkur', beiText: x => gezeigt.push(x), abruf: antwort([{ mehr: 'b) ' }, { mehr: 'Merkur' }, { fertig: 'b) Merkur' }]) });
     pruefe('Claude am Laptop: Bild, Text und Rückfrage gehen nur an diesen Rechner, Antwort kommt laufend', weg.u === 'http://127.0.0.1:8779/frage' && weg.bild === '/9j/' && /Welcher Planet/.test(weg.text) && /Und warum\?/.test(weg.text) && /Merkur/.test(weg.text) && weg.rolle.length > 200 && c.text === 'b) Merkur' && gezeigt.join('|') === 'b) |b) Merkur');
@@ -372,7 +372,7 @@ try {
     pruefe('… abgemeldet, abgebrochen und nicht gestartet sind verständlich', /claude auth login/.test(await schlecht(antwort([{ fehler: 'abgemeldet' }]))) && /abgebrochen/.test(await schlecht(antwort([{ mehr: 'Halb' }]))) && /Läuft er noch/.test(await schlecht(async () => { throw new TypeError('Failed to fetch'); })));
   }
   const tag = {};
-  pruefe('Offene KI: Tagesgrenze, Überlastung und Abmeldung verständlich', /für heute/.test(await meldung(429, 'Rate limit exceeded: free-models-per-day', tag)) && tag.n === 1 && /überlastet/.test(await meldung(429, 'upstream')) && /neu anmelden/.test(await meldung(401, '')) && /Privacy/.test(await meldung(404, 'No endpoints found')));
+  pruefe('Offene KI: Tagesgrenze, Überlastung und Abmeldung verständlich', /für heute/.test(await meldung(429, 'Rate limit exceeded: free-models-per-day', tag)) && tag.n === 1 && /überlastet, der Anbieter drosselt/.test(await meldung(429, 'upstream')) && /nicht innerhalb von 25 Sekunden/.test(await meldung(408, '')) && /neu anmelden/.test(await meldung(401, '')) && /Privacy/.test(await meldung(404, 'No endpoints found')));
 } catch (e) { pruefe('KI-Anbindung', false, e.stack); }
 
 document.getElementById('summe').textContent = `${erg.filter(Boolean).length} von ${erg.length} Prüfungen bestanden`;

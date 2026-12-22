@@ -71,7 +71,7 @@
       </dl>
       <label class="haken"><input id="mehr" type="checkbox"><span>Auch Bild und gelesenen Text zeigen</span></label>
       <div class="ersatz">
-        <p id="helfer-lage" role="status">Ersatz bei Überlastung: Claude auf diesem Rechner</p><button id="b-helfer">Einschalten</button>
+        <p id="helfer-lage" role="status">Claude auf diesem Rechner, über den Helfer</p><button id="b-helfer">Einschalten</button>
         <p id="helfer-hilfe" class="klein" hidden>Starte „Claude-Helfer.cmd“ aus dem <a href="https://github.com/demo-testing123/zeigerleser/tree/main/helfer" target="_blank" rel="noopener noreferrer">Ordner helfer</a> (Windows, mit installiertem Claude Code). Fragt der Browser nach dem Zugriff auf diesen Rechner, erlaube ihn. <button id="b-nochmal">Noch einmal suchen</button></p>
       </div>
     </div>
@@ -120,6 +120,11 @@
     <select id="antwort">
       <option value="kurz">Nur der Buchstabe bei Auswahlfragen, sonst ein kurzer Satz</option>
       <option value="lang">Mit kurzer Begründung</option>
+    </select>
+    <label for="zuerst">Zuerst fragen</label>
+    <select id="zuerst">
+      <option value="laptop">Claude am Laptop, wenn der Helfer läuft, sonst die kostenlose KI</option>
+      <option value="kostenlos">Die kostenlose KI, Claude am Laptop nur als Ersatz</option>
     </select>
     <p class="klein" id="kosten"></p>
 

@@ -13,7 +13,7 @@ const $ = id => document.getElementById(id);
 const oben = $('oben'), ox = oben.getContext('2d');
 
 // --- Einstellungen -----------------------------------------------------------------------------
-const einst = { ki: 'kostenlos', auto: 'frage', antwort: 'kurz', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false, helfer: false, mehr: false };
+const einst = { ki: 'kostenlos', auto: 'frage', antwort: 'kurz', zuerst: 'laptop', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false, helfer: false, mehr: false };
 let zugang = { openrouter: '', claude: '' };
 const schluessel = () => zugang[MODELLE[einst.ki].dienst];
 try {
@@ -457,11 +457,11 @@ function zeigeMehr() { $('mehr').checked = einst.mehr; for (const b of [document
 async function pruefeHelfer() {
   const b = $('b-helfer'), t = $('helfer-lage');
   b.textContent = einst.helfer ? 'Ausschalten' : 'Einschalten';
-  if (!einst.helfer) { helfer = false; t.textContent = 'Ersatz bei Überlastung: Claude auf diesem Rechner'; $('helfer-hilfe').hidden = true; return meldeHelfer(); }
+  if (!einst.helfer) { helfer = false; t.textContent = 'Claude auf diesem Rechner, über den Helfer'; $('helfer-hilfe').hidden = true; return meldeHelfer(); }
   t.textContent = 'Claude auf diesem Rechner wird gesucht …';
   const da = await helferDa(); if (!einst.helfer) return;
   helfer = da; $('helfer-hilfe').hidden = da;
-  t.textContent = da ? 'Claude auf diesem Rechner springt ein, wenn die kostenlose KI ausfällt.' : 'Claude auf diesem Rechner ist nicht erreichbar.';
+  t.textContent = da ? 'Claude auf diesem Rechner ist bereit. Er wird zuerst gefragt, einstellbar unter „Zuerst fragen“.' : 'Claude auf diesem Rechner ist nicht erreichbar.';
   meldeHelfer();
 }
 const meldeHelfer = () => { if (handys) handy?.sende({ art: 'helfer', da: helfer }); };
@@ -678,14 +678,24 @@ async function frageKi(e, eigene = '') {
   Object.assign(e, { gefragt: true, denkt: true, stand: '', fehler: null, antwort: vorher }); zeige(e);
   try {
     const beiStand = t => { e.stand = t; zeige(e); }, beiText = t => { e.antwort = vorher + t; zeige(e, true); }, ersatz = helfer || laptopHilft;
-    let a, grund = '';
-    if (schluessel()) try { a = await frage({ schluessel: schluessel(), modell: einst.ki, antwort: einst.antwort, lesung: e, eigene, knapp: ersatz, beiStand, beiText }); } catch (f) {
-      if (!ersatz) throw f;
-      console.warn(f); grund = f instanceof Hinweis ? `${f.message} ` : '';
-    }
-    if (!a) {
-      beiText(''); beiStand(`${grund ? 'Kostenlose KI fällt aus. ' : ''}Claude am Laptop prüft …`);
-      a = await (helfer ? frageHelfer : ueberLaptop)({ lesung: e, antwort: einst.antwort, eigene, bisher: eigene ? alt ?? '' : '', beiText });
+    const amLaptop = () => (helfer ? frageHelfer : ueberLaptop)({ lesung: e, antwort: einst.antwort, eigene, bisher: eigene ? alt ?? '' : '', beiText });
+    const offen = knapp => frage({ schluessel: schluessel(), modell: einst.ki, antwort: einst.antwort, lesung: e, eigene, knapp, beiStand, beiText });
+    let a;
+    if (ersatz && einst.zuerst === 'laptop' && (!schluessel() || einst.ki === 'kostenlos')) {
+      // Claude am Laptop zuerst: Die kostenlose KI ist oft gedrosselt. Sie springt nur ein, wenn er ausfällt.
+      beiStand('Claude am Laptop prüft …');
+      try { a = await amLaptop(); } catch (f) {
+        if (!schluessel()) throw f;
+        console.warn(f); beiText(''); beiStand(`${f instanceof Hinweis ? f.message : 'Claude am Laptop antwortet nicht.'} Ich frage die kostenlose KI …`);
+      }
+      a ??= await offen(false);
+    } else {
+      let grund = '';
+      if (schluessel()) try { a = await offen(ersatz); } catch (f) {
+        if (!ersatz) throw f;
+        console.warn(f); grund = f instanceof Hinweis ? `${f.message} ` : '';
+      }
+      if (!a) { beiText(''); beiStand(`${grund}Claude am Laptop prüft …`); a = await amLaptop(); }
     }
     e.runden = 0; e.antwort = vorher + a.text; e.von = a.von; ausgaben += a.dollar;
     if (a.gekuerzt) e.fehler = 'Die Antwort wurde abgeschnitten.';
@@ -841,7 +851,7 @@ async function werdeAnzeige(kennung, geheim) {
 function setzeBereich(w) { einst.bereich = w; $(`ber-${w}`).checked = true; sichere(); }
 const zeigeWeile = () => { $('weile-wert').textContent = `${Number($('weile').value).toLocaleString('de-DE', { minimumFractionDigits: 1 })} s`; };
 function einstellungen() {
-  $('schluessel').value = zugang.claude; $('merken').checked = einst.merken; $('modell').value = einst.ki; $('auto').value = einst.auto; $('antwort').value = einst.antwort;
+  $('schluessel').value = zugang.claude; $('merken').checked = einst.merken; $('modell').value = einst.ki; $('auto').value = einst.auto; $('antwort').value = einst.antwort; $('zuerst').value = einst.zuerst;
   zeigeDienst();
   $('suche').value = einst.suche; $('weile').value = einst.weile; zeigeWeile();
   $('kosten').textContent = ausgaben ? `Seit dem Öffnen etwa ${(ausgaben * 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} US-Cent verbraucht (geschätzt).` : '';
@@ -869,7 +879,7 @@ $('b-einst').onclick = einstellungen;
 function uebernimm() {
   const alteKamera = einst.kamera, alteSuche = einst.suche;
   zugang.claude = $('schluessel').value.trim();
-  Object.assign(einst, { merken: $('merken').checked, ki: $('modell').value, auto: $('auto').value, antwort: $('antwort').value, suche: $('suche').value, weile: Number($('weile').value), kamera: $('kamerawahl').value || (rolle === 'kamera' ? '' : einst.kamera) });
+  Object.assign(einst, { merken: $('merken').checked, ki: $('modell').value, auto: $('auto').value, antwort: $('antwort').value, zuerst: $('zuerst').value, suche: $('suche').value, weile: Number($('weile').value), kamera: $('kamerawahl').value || (rolle === 'kamera' ? '' : einst.kamera) });
   $('schluessel').value = ''; sichere(); zeigeKiLage();
   farbWahl = rolle === 'kamera' && einst.suche === 'farbe' && (alteSuche !== 'farbe' || !einst.farbe);
   if (farbWahl) melde('Tipp im Kamerabild genau auf den bunten Mauszeiger.', 0);

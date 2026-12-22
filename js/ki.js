@@ -76,7 +76,8 @@ async function frageOffen({ schluessel, lesung, verlauf, antwort, eigene = '', k
     .sort((a, b) => (a.st.pause > jetzt) - (b.st.pause > jetzt));                  // eben ausgefallene nach hinten
   const ausfaelle = [];
   for (const { st, ids } of knapp ? stufen.slice(0, 2) : [...stufen, stufen[0]]) {
-    if (ausfaelle.length) { beiText(''); beiStand(`Überlastet. Ich frage ${kurz(ids[0])} …`); } else beiStand(`${kurz(ids[0])} prüft …`);
+    const zuletzt = ausfaelle.at(-1);
+    if (zuletzt) { beiText(''); beiStand(`${zuletzt.modell} ${grund(zuletzt)}. Ich frage ${kurz(ids[0])} …`); } else beiStand(`${kurz(ids[0])} prüft …`);
     if (ausfaelle.length === stufen.length) await warte(Math.min(8000, Math.max(3000, ausfaelle[0].warten)));   // zum Schluss die erste noch einmal
     try {
       const a = await frageStufe({ st, ids, neu, schluessel, antwort, beiText, signal, abruf });
@@ -85,13 +86,17 @@ async function frageOffen({ schluessel, lesung, verlauf, antwort, eigene = '', k
       return a;
     } catch (e) {
       if (!(e instanceof Ausfall)) throw e;
-      console.warn(`${ids[0]}: ${e.nr} ${e.message}`);
+      console.warn(`${ids[0]}: ${e.nr} ${e.message}`); e.modell = kurz(ids[0]);
       st.folge = (st.folge ?? 0) + 1; st.pause = Date.now() + Math.min(9e5, 3e4 * 2 ** st.folge); ausfaelle.push(e);      // 1, 2, 4 … höchstens 15 Minuten meiden
     }
   }
   if (ausfaelle.every(e => e.nr === 404)) throw new Hinweis('Dein OpenRouter-Konto lässt gerade kein kostenloses Modell zu. Erlaube kostenlose Modelle auf openrouter.ai unter Settings, Privacy.');
-  throw Object.assign(new Hinweis('Alle kostenlosen Modelle sind gerade überlastet.'), { spaeter: 30000 });
+  const liste = [...new Map(ausfaelle.map(e => [e.modell, `${e.modell} ${grund(e)}`])).values()].join(', ');
+  throw Object.assign(new Hinweis(`Kostenlose KI fällt aus: ${liste}.`), { spaeter: 30000 });
 }
+/** Was ist mit dem Modell? So steht es auf der Karte, statt immer nur „überlastet“. */
+const GRUENDE = { 408: 'antwortet nicht innerhalb von 25 Sekunden', 429: 'ist überlastet, der Anbieter drosselt kostenlose Anfragen', 404: 'ist für dein Konto nicht freigegeben', 400: 'lehnt die Anfrage ab', 413: 'nimmt so große Bilder nicht an' };
+export const grund = e => GRUENDE[e.nr] ?? (e.nr >= 500 ? 'ist überlastet' : /leer|abgebrochen/.test(e.message) ? 'bricht die Antwort ab' : 'ist nicht erreichbar');
 const kurz = id => id.replace(/^.*\//, '').replace(/:free$/, '').replace(/^free$/, 'ein anderes Modell');
 
 async function frageStufe({ st, ids, neu, schluessel, antwort, beiText, signal, abruf }) {
