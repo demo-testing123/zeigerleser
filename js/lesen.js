@@ -129,6 +129,8 @@ export const SCHRIFTPROBE = {
   rechts: { u0: .74, u1: .97, v0: .36, v1: .64, worte: ['Leuchtturm', 'Wanderschuh', 'Morgenkaffee'] },
 };
 const NICHTS = 99;
+/** Gelesen, aber nichts oder nur unsicher erkannt: Dann soll die KI das Bild selbst lesen. */
+export const unlesbar = ({ text, guete }) => text != null && (!text.trim() || guete < 75);
 /** Kleinste Schriftgröße, die im gelesenen Text wiederzufinden ist (99 = keine). */
 export function kleinsteSchrift(text, worte) {
   const gelesen = text.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
@@ -144,9 +146,9 @@ function abweichung(a, b) {
   return vor[b.length];
 }
 /** Ergebnis der Einrichtung in Worten. */
-export function einrichtungsText({ links, rechts }) {
-  const schlecht = [links > 20 && 'linke', rechts > 20 && 'rechte'].filter(Boolean);
-  if (schlecht.length === 2) return 'Die Schrift ist noch nicht lesbar. Stell das Handy näher heran oder weniger schräg.';
-  if (schlecht.length) return `Die ${schlecht[0]} Seite ist schlecht lesbar. Stell das Handy näher heran oder weniger schräg.`;
+export function einrichtungsText({ links, rechts }, zoom = false) {
+  const schlecht = [links > 20 && 'linke', rechts > 20 && 'rechte'].filter(Boolean), tipp = zoom ? 'Zoom mit + heran, solange alle vier Marken im Bild bleiben, oder stell das Handy näher.' : 'Stell das Handy näher heran oder weniger schräg.';
+  if (schlecht.length === 2) return `Die Schrift ist noch nicht lesbar. ${tipp}`;
+  if (schlecht.length) return `Die ${schlecht[0]} Seite ist schlecht lesbar. ${tipp}`;
   return `Fertig. ${Math.max(links, rechts) <= 15 ? 'Auch kleine Schrift ist lesbar.' : 'Normale Schrift ist lesbar, sehr kleine nicht überall.'} Lass das Handy so stehen, der Laptop zeigt jetzt die KI-Prüfung.`;
 }

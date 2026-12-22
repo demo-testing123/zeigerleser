@@ -8,8 +8,8 @@ import { Zeigerfrei } from './js/zeigerfrei.js';
 import { Schaerfste } from './js/scharf.js';
 import { Kamera, zoomZiel } from './js/kamera.js';
 import { verteileFelder } from './js/zeilen.js';
-import { lies, liesEntschaerft, bereite, frageBei, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, SCHRIFTPROBE } from './js/lesen.js';
-import { frage, frageHelfer, STUFEN } from './js/ki.js';
+import { lies, liesEntschaerft, bereite, frageBei, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, unlesbar, SCHRIFTPROBE } from './js/lesen.js';
+import { frage, frageHelfer, auftrag, ANTWORTEN, STUFEN } from './js/ki.js';
 import { Szene, SEITEN, zeichneSeite, zeichneZeiger, zeichneMarkenseite, schraegeEcken, Film } from './js/szene.js';
 
 const erg = [];
@@ -186,7 +186,7 @@ await pause();
     await pause();
   }
   pruefe('Schriftprobe: kleinste gelesene Größe', kleinsteSchrift('Regenbogen Fahradkette xx', SCHRIFTPROBE.links.worte) === 20 && kleinsteSchrift('nichts', SCHRIFTPROBE.links.worte) === 99);
-  pruefe('Einrichtung sagt, welche Seite hakt', /rechte Seite/.test(einrichtungsText({ links: 15, rechts: 28 })) && /^Fertig/.test(einrichtungsText({ links: 15, rechts: 20 })));
+  pruefe('Einrichtung sagt, welche Seite hakt', /rechte Seite/.test(einrichtungsText({ links: 15, rechts: 28 })) && /^Fertig/.test(einrichtungsText({ links: 15, rechts: 20 })) && /Zoom mit \+/.test(einrichtungsText({ links: 28, rechts: 28 }, true)) && !/Zoom/.test(einrichtungsText({ links: 28, rechts: 28 })));
 }
 
 // --- Kamera zittert, und die Seite wechselt: Schrift darf nicht als Mauszeiger gelten
@@ -257,6 +257,13 @@ try {
   pruefe('Gleichmäßig unscharf: Entschärfen hilft', b3.guete > b2.guete + 3 && aehnlich(b3.text, sollKlein) > aehnlich(b2.text, sollKlein), `Güte ${b2.guete} → ${b3.guete}, ${(performance.now() - t1).toFixed(0)} ms: ${b3.text.replace(/\n/g, ' / ').slice(0, 110)}`);
 } catch (e) { pruefe('Texterkennung', false, e.stack); }
 
+// --- Kurze Antwort: nur der Buchstabe
+{ const rollen = [];
+  for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { rollen.push(JSON.parse(o.body).rolle); return new Response('{"fertig":"b"}\n'); } });
+  pruefe('Antwort der KI: voreingestellt nur der Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /nur mit dem Buchstaben/.test(rollen[0])); }
+// --- Unlesbar: Dann liest die KI das Foto
+pruefe('Nichts oder unsicher erkannt: Die KI bekommt das Bild trotzdem und soll es selbst lesen', unlesbar({ text: '', guete: 0 }) && unlesbar({ text: 'Wle vlele Belne', guete: 61 }) && !unlesbar({ text: 'Wie viele Beine?', guete: 92 }) && !unlesbar({ text: null, guete: 0 })
+  && /selbst aus dem Foto/.test(auftrag({ text: '', guete: 0 })) && !/selbst aus dem Foto/.test(auftrag({ text: 'Wie viele Beine hat eine Spinne?', guete: 95 })));
 // --- Welche Frage ist gemeint?
 {
   const z = (text, y, h = .07) => ({ text, y, h }), seite = [z('Frage 1', .1), z('Welcher Planet ist der Sonne am nächsten?', .2), z('a) Venus b) Merkur c) Mars', .3), z('Frage 2', .55), z('Wie viele Beine hat eine Spinne?', .65), z('a) sechs b) acht c) zehn', .75)];
@@ -270,6 +277,11 @@ try {
   const rufe = [], spur = { getCapabilities: () => ({ zoom: { min: 1, max: 5 }, focusMode: ['continuous'] }), getSettings: () => ({ zoom: 1 }), applyConstraints: async c => { rufe.push(c.advanced[0]); } }, k = new Kamera(spur);
   const einmal = k.passeAn(feld(.2), 1000), zweimal = k.passeAn(feld(.2), 3000), springt = k.stelltEin(1300) && !k.stelltEin(1800); k.verfehlt(3000); const bleibt = rufe.length; k.verfehlt(5200);
   pruefe('… einmal je Einrichtung, Autofokus bleibt an, ohne Marken geht es zurück', einmal && !zweimal && springt && bleibt === 2 && rufe.length === 3 && Math.abs(rufe[1].zoom - 2.3) < .01 && rufe[2].zoom === 1 && rufe.every(r => r.focusMode === 'continuous'));
+  { const rufe = [], k = new Kamera({ getCapabilities: () => ({ zoom: { min: 1, max: 5 } }), getSettings: () => ({ zoom: 1 }), applyConstraints: async c => { rufe.push(c.advanced[0].zoom); } });
+    const a = k.vonHand(1.25, 0), b = k.vonHand(99, 100), c = k.vonHand(7, 200); k.verfehlt(9000); const z = k.zurueck();
+    pruefe('Zoom von Hand: in Schritten, nie über die Grenze, die Automatik hält sich heraus, Neu ausrichten behält ihn', a === 1.25 && Math.abs(b - 4) < .01 && c === 1 && k.zoom === 5 && z === 1 && !k.passeAn(feld(.2), 0) && rufe.join() === '1.25,5', rufe.join());
+    const k2 = new Kamera({ getCapabilities: () => ({ zoom: { min: 1, max: 5 } }), getSettings: () => ({ zoom: 1 }), applyConstraints: async () => {} }); k2.passeAn(feld(.2), 0);
+    pruefe('… automatischer Zoom geht beim Neu ausrichten zurück, die Ecken rücken mit', Math.abs(k2.zurueck() - 1 / 2.3) < .01 && k2.zoom === 1 && !new Kamera({ applyConstraints() {} }).vonHand(2, 0) === false); }
   pruefe('… Kameras ohne Zoom bleiben, wie sie sind', !new Kamera({ applyConstraints() { throw new Error('nie'); } }).passeAn(feld(.2), 0));
 }
 

@@ -30,6 +30,7 @@
       <canvas id="probe" width="1920" height="1080"></canvas>
       <canvas id="oben"></canvas>
       <p id="meldung" hidden></p>
+      <div id="zoomfeld" hidden><button id="b-zweg" aria-label="Weniger zoomen">−</button><span id="zoomwert" aria-live="polite">1×</span><button id="b-zhin" aria-label="Näher heranzoomen">+</button></div>
     </div>
     <div id="lupenfeld"><canvas id="lupe" width="640" height="300"></canvas></div>
     <div id="leiste">
@@ -87,6 +88,7 @@
     <div id="e-qr"></div>
     <p>Scanne den Code mit dem Handy und stell es dann schräg daneben oder davor. Es muss alle vier Marken sehen.</p>
     <p id="e-stand" role="status">Wartet auf das Handy …</p>
+    <p id="e-zoom" hidden><span id="e-zoomtext"></span> <button id="b-ezweg" aria-label="Handy weniger zoomen">−</button> <button id="b-ezhin" aria-label="Handy näher heranzoomen">+</button></p>
     <button id="b-efertig" class="haupt">Schließen</button>
   </div>
 </section>
@@ -114,6 +116,11 @@
       <option value="immer">Bei jedem gelesenen Ausschnitt</option>
       <option value="nie">Nie, nur wenn ich tippe</option>
     </select>
+    <label for="antwort">Antwort der KI</label>
+    <select id="antwort">
+      <option value="kurz">Nur der Buchstabe bei Auswahlfragen, sonst ein kurzer Satz</option>
+      <option value="lang">Mit kurzer Begründung</option>
+    </select>
     <p class="klein" id="kosten"></p>
 
     <div class="nurkamera">
@@ -128,6 +135,7 @@
       <input id="weile" type="range" min="0.4" max="3" step="0.2">
       <label for="kamerawahl">Kamera</label>
       <select id="kamerawahl"><option value="">Rückkamera oder Standard</option></select>
+      <p id="kamera-info" class="klein"></p>
     </div>
     <button class="haupt" id="b-einstzu">Fertig</button>
   </form>

@@ -20,12 +20,21 @@ export const MODELLE = {
   'claude-haiku-5-5': { name: 'Claude Haiku 5.5 (am günstigsten)', dienst: 'claude', ein: .1, aus: .5, ausweich: false },
 };
 
-const ROLLE = `Du hilfst jemandem, der mit einer Kamera einen anderen Bildschirm filmt und deine Antwort auf dem Handy liest.
+/** So soll die KI antworten: kurz = nur der Buchstabe bei Auswahlfragen, lang = mit kurzer Begründung */
+export const ANTWORTEN = {
+  kurz: `Steht im Ausschnitt eine Auswahlfrage, antworte nur mit dem Buchstaben oder der Nummer der richtigen Antwort, zum Beispiel „b“, bei mehreren richtigen zum Beispiel „a, c“. Schreib sonst nichts dazu, keine Begründung und keinen Wortlaut. Bei einer anderen Frage oder Aufgabe antworte nur mit dem Ergebnis, höchstens in einem kurzen Satz.
+Stehen mehrere Fragen da, beantworte nur die, die dem Mauszeiger am nächsten ist.
+Steht keine Frage da, sag in einem Satz, worum es geht.
+Bist du dir nicht sicher, setz ein Fragezeichen dahinter, etwa „b?“. Ist Entscheidendes unscharf oder abgeschnitten, schreib „?“ und in wenigen Worten, was fehlt.
+Stellt man dir danach eine eigene Frage dazu, antworte darauf normal und knapp.`,
+  lang: `Steht im Ausschnitt eine Frage oder Aufgabe, dann beantworte sie: zuerst die Antwort in einem Satz, danach höchstens drei kurze Sätze Begründung. Bei Auswahlmöglichkeiten nenne die richtige mit ihrem Buchstaben und Wortlaut. Stehen mehrere Fragen da, beantworte die, die dem Mauszeiger am nächsten ist.
+Steht keine Frage da, sag in ein bis zwei Sätzen, worum es geht.
+Ist etwas Entscheidendes unscharf oder abgeschnitten, sag genau, was fehlt, statt zu raten. Wenn du dir bei der Antwort nicht sicher bist, sag das.`,
+};
+const rolle = (antwort = 'kurz') => `Du hilfst jemandem, der mit einer Kamera einen anderen Bildschirm filmt und deine Antwort auf dem Handy liest.
 Du bekommst einen Ausschnitt rund um den Mauszeiger als Foto und dazu den Text, den eine einfache Texterkennung gelesen hat. Das Foto ist maßgeblich, der erkannte Text kann Fehler enthalten.
 
-Steht im Ausschnitt eine Frage oder Aufgabe, dann beantworte sie: zuerst die Antwort in einem Satz, danach höchstens drei kurze Sätze Begründung. Bei Auswahlmöglichkeiten nenne die richtige mit ihrem Buchstaben und Wortlaut. Stehen mehrere Fragen da, beantworte die, die dem Mauszeiger am nächsten ist.
-Steht keine Frage da, sag in ein bis zwei Sätzen, worum es geht.
-Ist etwas Entscheidendes unscharf oder abgeschnitten, sag genau, was fehlt, statt zu raten. Wenn du dir bei der Antwort nicht sicher bist, sag das.
+${ANTWORTEN[antwort] ?? ANTWORTEN.kurz}
 Antworte in der Sprache des Ausschnitts, als reinen Text ohne Markdown.`;
 
 let sdk;
@@ -55,7 +64,7 @@ function verfuegbar() {
 }
 
 /** knapp: Es gibt einen Ersatz, deshalb nach zwei Ausfällen aufgeben statt alle Stufen und eine Pause zu durchlaufen. */
-async function frageOffen({ schluessel, lesung, verlauf, eigene = '', knapp = false, beiText = () => {}, beiStand = () => {}, signal, abruf = (...a) => fetch(...a), modelle = verfuegbar, warte = ms => new Promise(r => setTimeout(r, ms)) }) {
+async function frageOffen({ schluessel, lesung, verlauf, antwort, eigene = '', knapp = false, beiText = () => {}, beiStand = () => {}, signal, abruf = (...a) => fetch(...a), modelle = verfuegbar, warte = ms => new Promise(r => setTimeout(r, ms)) }) {
   const inhalt = verlauf.length ? eigene : [
     { type: 'text', text: auftrag(lesung, eigene) },
     { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + base64(lesung.bild) } },
@@ -70,7 +79,7 @@ async function frageOffen({ schluessel, lesung, verlauf, eigene = '', knapp = fa
     if (ausfaelle.length) { beiText(''); beiStand(`Überlastet. Ich frage ${kurz(ids[0])} …`); } else beiStand(`${kurz(ids[0])} prüft …`);
     if (ausfaelle.length === stufen.length) await warte(Math.min(8000, Math.max(3000, ausfaelle[0].warten)));   // zum Schluss die erste noch einmal
     try {
-      const a = await frageStufe({ st, ids, neu, schluessel, beiText, signal, abruf });
+      const a = await frageStufe({ st, ids, neu, schluessel, antwort, beiText, signal, abruf });
       st.pause = st.folge = 0;
       lesung.gespraech = { dienst: 'openrouter', verlauf: [...neu, { role: 'assistant', content: a.text }] };
       return a;
@@ -85,10 +94,10 @@ async function frageOffen({ schluessel, lesung, verlauf, eigene = '', knapp = fa
 }
 const kurz = id => id.replace(/^.*\//, '').replace(/:free$/, '').replace(/^free$/, 'ein anderes Modell');
 
-async function frageStufe({ st, ids, neu, schluessel, beiText, signal, abruf }) {
+async function frageStufe({ st, ids, neu, schluessel, antwort, beiText, signal, abruf }) {
   const nurText = c => typeof c === 'string' ? c : c.filter(t => t.type === 'text').map(t => t.text).join('\n');
   const messages = [
-    { role: 'system', content: st.bild ? ROLLE : ROLLE + '\n\nDiesmal bekommst du kein Foto, nur den erkannten Text. Offensichtliche Lesefehler darin darfst du stillschweigend berichtigen.' },
+    { role: 'system', content: st.bild ? rolle(antwort) : rolle(antwort) + '\n\nDiesmal bekommst du kein Foto, nur den erkannten Text. Offensichtliche Lesefehler darin darfst du stillschweigend berichtigen.' },
     ...(st.bild ? neu : neu.map(m => ({ ...m, content: nurText(m.content) }))),
   ];
   const halt = new AbortController(), ab = () => halt.abort();
@@ -144,7 +153,7 @@ function deuteOffen(nr, { message: text = '', metadata } = {}, warten = 0) {
   return new Ausfall(nr, String(metadata?.raw ?? text), warten);
 }
 
-async function frageClaude({ schluessel, modell, lesung, verlauf, eigene = '', beiText = () => {}, signal, abruf }) {
+async function frageClaude({ schluessel, modell, lesung, verlauf, antwort, eigene = '', beiText = () => {}, signal, abruf }) {
   const { default: Anthropic } = await lade();
   const wahl = MODELLE[modell];
   const client = new Anthropic({ apiKey: schluessel, dangerouslyAllowBrowser: true, ...(abruf && { fetch: abruf }) });
@@ -153,7 +162,7 @@ async function frageClaude({ schluessel, modell, lesung, verlauf, eigene = '', b
     { type: 'text', text: auftrag(lesung, eigene) },
   ];
   const messages = [...verlauf, { role: 'user', content: inhalt }];
-  const anfrage = { model: modell, max_tokens: 16000, system: ROLLE, output_config: { effort: 'low' }, messages };
+  const anfrage = { model: modell, max_tokens: 16000, system: rolle(antwort), output_config: { effort: 'low' }, messages };
   try {
     const strom = wahl.ausweich
       ? client.beta.messages.stream({ ...anfrage, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal })
@@ -181,11 +190,11 @@ const HELFER_FEHLER = {
 };
 /** Läuft der Helfer? Der Browser fragt beim ersten Mal, ob die Seite auf diesen Rechner zugreifen darf. */
 export const helferDa = (abruf = (...a) => fetch(...a)) => abruf(`${HELFER}/zustand`, { signal: AbortSignal.timeout(60000) }).then(r => r.json()).then(d => d.helfer === 1).catch(() => false);
-export async function frageHelfer({ lesung, eigene = '', bisher = '', beiText = () => {}, abruf = (...a) => fetch(...a) }) {
+export async function frageHelfer({ lesung, antwort, eigene = '', bisher = '', beiText = () => {}, abruf = (...a) => fetch(...a) }) {
   let r;
   try {
     r = await abruf(`${HELFER}/frage`, { method: 'POST', signal: AbortSignal.timeout(100000), headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rolle: ROLLE, text: auftrag(lesung, eigene) + (bisher ? `\n\nDeine bisherige Antwort:\n${bisher.slice(-6000)}` : ''), bild: base64(lesung.bild) }) });
+      body: JSON.stringify({ rolle: rolle(antwort), text: auftrag(lesung, eigene) + (bisher ? `\n\nDeine bisherige Antwort:\n${bisher.slice(-6000)}` : ''), bild: base64(lesung.bild) }) });
   } catch { throw new Hinweis('Der Claude-Helfer am Laptop antwortet nicht. Läuft er noch?'); }
   if (!r.ok) throw new Hinweis(`Der Claude-Helfer am Laptop lehnt die Anfrage ab (${r.status}).`);
   const leser = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -214,9 +223,10 @@ function deute(e, A) {
   return new Hinweis(`Unerwarteter Fehler: ${e.message}`);
 }
 
-export function auftrag({ text, x, y, frage = '' }, eigene) {
+export function auftrag({ text, x, y, frage = '', guete = 100 }, eigene) {
   const ort = x == null ? '' : `Der Mauszeiger steht im Ausschnitt bei ${Math.round(x * 100)} % von links und ${Math.round(y * 100)} % von oben.\n`;
-  return `${ort}${frage ? `Diese Frage steht dem Mauszeiger am nächsten: ${frage}\n` : ''}Erkannter Text:\n<erkannt>\n${text || '(nichts erkannt)'}\n</erkannt>${eigene ? `\n\nMeine Frage dazu: ${eigene}` : ''}`;
+  const unsicher = !text?.trim() || guete < 75 ? 'Die Texterkennung hat hier nichts oder nur unsicher gelesen. Lies den Text selbst aus dem Foto.\n' : '';
+  return `${ort}${unsicher}${frage ? `Diese Frage steht dem Mauszeiger am nächsten: ${frage}\n` : ''}Erkannter Text:\n<erkannt>\n${text || '(nichts erkannt)'}\n</erkannt>${eigene ? `\n\nMeine Frage dazu: ${eigene}` : ''}`;
 }
 
 function base64(bytes) {
