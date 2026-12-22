@@ -260,7 +260,7 @@ try {
 // --- Kurze Antwort: nur der Buchstabe
 { const rollen = [];
   for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { rollen.push(JSON.parse(o.body).rolle); return new Response('{"fertig":"b"}\n'); } });
-  pruefe('Antwort der KI: voreingestellt nur der Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /nur mit dem Buchstaben/.test(rollen[0])); }
+  pruefe('Antwort der KI: voreingestellt je Frage nur Frage und Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /Beantworte jede Frage im Ausschnitt/.test(rollen[0]) && /„Frage 3: b“/.test(rollen[0]) && /jede in einer neuen Zeile/.test(rollen[1])); }
 // --- Unlesbar: Dann liest die KI das Foto
 pruefe('Nichts oder unsicher erkannt: Die KI bekommt das Bild trotzdem und soll es selbst lesen', unlesbar({ text: '', guete: 0 }) && unlesbar({ text: 'Wle vlele Belne', guete: 61 }) && !unlesbar({ text: 'Wie viele Beine?', guete: 92 }) && !unlesbar({ text: null, guete: 0 })
   && /selbst aus dem Foto/.test(auftrag({ text: '', guete: 0 })) && !/selbst aus dem Foto/.test(auftrag({ text: 'Wie viele Beine hat eine Spinne?', guete: 95 })));

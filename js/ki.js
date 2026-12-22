@@ -22,14 +22,15 @@ export const MODELLE = {
 
 /** So soll die KI antworten: kurz = nur der Buchstabe bei Auswahlfragen, lang = mit kurzer Begründung */
 export const ANTWORTEN = {
-  kurz: `Steht im Ausschnitt eine Auswahlfrage, antworte nur mit dem Buchstaben oder der Nummer der richtigen Antwort, zum Beispiel „b“, bei mehreren richtigen zum Beispiel „a, c“. Schreib sonst nichts dazu, keine Begründung und keinen Wortlaut. Bei einer anderen Frage oder Aufgabe antworte nur mit dem Ergebnis, höchstens in einem kurzen Satz.
-Stehen mehrere Fragen da, beantworte nur die, die dem Mauszeiger am nächsten ist.
+  kurz: `Beantworte jede Frage im Ausschnitt, jede Frage in einer eigenen Zeile, in der Reihenfolge wie auf dem Bildschirm. Nenne zuerst die Frage, dann nach einem Doppelpunkt die Antwort. Hat die Frage eine Nummer, nimm die, etwa „Frage 3: b“. Sonst nimm zwei bis vier Wörter aus der Frage, etwa „Planet nächster Sonne: b“.
+Bei einer Auswahlfrage steht hinter dem Doppelpunkt nur der Buchstabe oder die Nummer der richtigen Antwort, bei mehreren richtigen etwa „Frage 3: a, c“. Schreib keine Begründung und nicht den Wortlaut der Antwort dazu. Bei einer anderen Frage oder Aufgabe steht dort nur das Ergebnis, höchstens ein kurzer Satz.
+Fragen, die am Rand abgeschnitten sind, lässt du weg, außer der am Mauszeiger.
 Steht keine Frage da, sag in einem Satz, worum es geht.
-Bist du dir nicht sicher, setz ein Fragezeichen dahinter, etwa „b?“. Ist Entscheidendes unscharf oder abgeschnitten, schreib „?“ und in wenigen Worten, was fehlt.
+Bist du dir nicht sicher, setz ein Fragezeichen dahinter, etwa „Frage 3: b?“. Ist bei einer Frage Entscheidendes unscharf oder abgeschnitten, schreib dort „?“ und in wenigen Worten, was fehlt.
 Stellt man dir danach eine eigene Frage dazu, antworte darauf normal und knapp.`,
-  lang: `Steht im Ausschnitt eine Frage oder Aufgabe, dann beantworte sie: zuerst die Antwort in einem Satz, danach höchstens drei kurze Sätze Begründung. Bei Auswahlmöglichkeiten nenne die richtige mit ihrem Buchstaben und Wortlaut. Stehen mehrere Fragen da, beantworte die, die dem Mauszeiger am nächsten ist.
+  lang: `Beantworte jede Frage oder Aufgabe im Ausschnitt, in der Reihenfolge wie auf dem Bildschirm. Beginne jede in einer neuen Zeile mit der Nummer der Frage, etwa „Frage 3:“, oder, wenn sie keine hat, mit zwei bis vier Wörtern aus der Frage. Dann folgt die Antwort in einem Satz, bei Auswahlmöglichkeiten mit Buchstabe und Wortlaut, danach höchstens zwei kurze Sätze Begründung. Fragen, die am Rand abgeschnitten sind, lässt du weg, außer der am Mauszeiger.
 Steht keine Frage da, sag in ein bis zwei Sätzen, worum es geht.
-Ist etwas Entscheidendes unscharf oder abgeschnitten, sag genau, was fehlt, statt zu raten. Wenn du dir bei der Antwort nicht sicher bist, sag das.`,
+Ist etwas Entscheidendes unscharf oder abgeschnitten, sag genau, was fehlt, statt zu raten. Wenn du dir bei der Antwort nicht sicher bist, sag das.`
 };
 const rolle = (antwort = 'kurz') => `Du hilfst jemandem, der mit einer Kamera einen anderen Bildschirm filmt und deine Antwort auf dem Handy liest.
 Du bekommst einen Ausschnitt rund um den Mauszeiger als Foto und dazu den Text, den eine einfache Texterkennung gelesen hat. Das Foto ist maßgeblich, der erkannte Text kann Fehler enthalten.
@@ -231,7 +232,7 @@ function deute(e, A) {
 export function auftrag({ text, x, y, frage = '', guete = 100 }, eigene) {
   const ort = x == null ? '' : `Der Mauszeiger steht im Ausschnitt bei ${Math.round(x * 100)} % von links und ${Math.round(y * 100)} % von oben.\n`;
   const unsicher = !text?.trim() || guete < 75 ? 'Die Texterkennung hat hier nichts oder nur unsicher gelesen. Lies den Text selbst aus dem Foto.\n' : '';
-  return `${ort}${unsicher}${frage ? `Diese Frage steht dem Mauszeiger am nächsten: ${frage}\n` : ''}Erkannter Text:\n<erkannt>\n${text || '(nichts erkannt)'}\n</erkannt>${eigene ? `\n\nMeine Frage dazu: ${eigene}` : ''}`;
+  return `${ort}${unsicher}${frage ? `Am Mauszeiger steht diese Frage: ${frage}\n` : ''}Erkannter Text:\n<erkannt>\n${text || '(nichts erkannt)'}\n</erkannt>${eigene ? `\n\nMeine Frage dazu: ${eigene}` : ''}`;
 }
 
 function base64(bytes) {

@@ -1,7 +1,9 @@
 ﻿# Claude-Helfer für den Zeigerleser: Die Seite im Browser darf darüber das auf diesem Rechner installierte Claude Code fragen.
 # Nur von diesem Rechner erreichbar (127.0.0.1) und nur für die unten genannten Seiten. Claude läuft ohne Werkzeuge,
 # in einem leeren Ordner, und bekommt allein den Ausschnitt und den gelesenen Text. Fenster schließen beendet alles.
-param([int]$Port = 8779, [string]$Claude = '', [string]$Modell = 'sonnet')
+# Jeder Ausschnitt wird mit dem gelesenen Text und der Antwort in Downloads\Zeigerleser-Bilder abgelegt, nur auf diesem
+# Rechner, die neuesten 300. Ohne Ablage:  claude-helfer.ps1 -OhneAblage
+param([int]$Port = 8779, [string]$Claude = '', [string]$Modell = 'sonnet', [string]$Ablage = '', [switch]$OhneAblage, [int]$Behalte = 300)
 $ErrorActionPreference = 'Stop'
 $seiten = 'https://demo-testing123.github.io', 'http://localhost:8778'
 $utf8 = New-Object Text.UTF8Encoding $false
@@ -18,6 +20,23 @@ if (-not (Test-Path -LiteralPath $Claude)) {
 }
 $leer = Join-Path $env:TEMP 'zeigerleser-claude'
 New-Item -ItemType Directory -Force $leer | Out-Null
+if (-not $Ablage) {
+  $Ablage = try { (New-Object -ComObject Shell.Application).NameSpace('shell:Downloads').Self.Path } catch { Join-Path $env:USERPROFILE 'Downloads' }
+  $Ablage = Join-Path $Ablage 'Zeigerleser-Bilder'
+}
+if (-not $OhneAblage) { New-Item -ItemType Directory -Force $Ablage | Out-Null }
+
+# Ausschnitt als JPG, daneben eine Textdatei mit Gelesenem und Antwort. Ältere als die neuesten $Behalte werden gelöscht.
+function Lege-Ab($bild, $text, $ergebnis) {
+  if ($OhneAblage) { return }
+  try {
+    $name = Join-Path $Ablage ('zl-' + (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss-fff'))
+    [IO.File]::WriteAllBytes("$name.jpg", [Convert]::FromBase64String($bild))
+    [IO.File]::WriteAllText("$name.txt", "An Claude geschickt:`r`n$($text -replace '\r?\n', "`r`n")`r`n`r`nAntwort von Claude:`r`n$($ergebnis -replace '\r?\n', "`r`n")`r`n", $utf8)
+    $alt = @(Get-ChildItem -LiteralPath $Ablage -Filter 'zl-*.jpg' | Sort-Object Name -Descending | Select-Object -Skip $Behalte)
+    foreach ($f in $alt) { Remove-Item -LiteralPath $f.FullName, ($f.FullName -replace '\.jpg$', '.txt') -ErrorAction SilentlyContinue }
+  } catch { Write-Host "$(Get-Date -Format HH:mm:ss)  Ablegen ging nicht: $($_.Exception.Message)" -ForegroundColor Yellow }
+}
 
 function Schreibe($antwort, $daten) {
   $b = $utf8.GetBytes((ConvertTo-Json -Compress $daten) + "`n")
@@ -40,20 +59,21 @@ function Beantworte($anfrage, $antwort) {
   $s.WorkingDirectory = $leer; $s.UseShellExecute = $false; $s.RedirectStandardInput = $true; $s.RedirectStandardOutput = $true; $s.StandardOutputEncoding = $utf8
   # Immer das angemeldete Konto nehmen, nie einen API-Schlüssel aus der Umgebung: Der würde extra kosten
   foreach ($n in @($s.EnvironmentVariables.Keys)) { if ($n -like 'ANTHROPIC_*' -or ($n -like 'CLAUDE*' -and $n -ne 'CLAUDE_CONFIG_DIR')) { $s.EnvironmentVariables.Remove($n) } }
-  $p = $null; $bis = (Get-Date).AddSeconds(90)
+  $p = $null; $bis = (Get-Date).AddSeconds(90); $ergebnis = '(keine Antwort)'
   try {
     $p = [Diagnostics.Process]::Start($s)
     $zeile = '{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"' + $bild + '"}},{"type":"text","text":' + (ConvertTo-Json $text) + '}]}}' + "`n"
     $b = $utf8.GetBytes($zeile); $ein = $p.StandardInput.BaseStream; $ein.Write($b, 0, $b.Length); $ein.Close()
     while ($true) {
       $z = $p.StandardOutput.ReadLineAsync()
-      if (-not $z.Wait([Math]::Max(1, [int]($bis - (Get-Date)).TotalMilliseconds))) { Schreibe $antwort @{ fehler = 'zeit' }; return }
-      if ($null -eq $z.Result) { Schreibe $antwort @{ fehler = 'abgebrochen' }; return }
+      if (-not $z.Wait([Math]::Max(1, [int]($bis - (Get-Date)).TotalMilliseconds))) { $ergebnis = '(nach 90 Sekunden keine Antwort)'; Schreibe $antwort @{ fehler = 'zeit' }; return }
+      if ($null -eq $z.Result) { $ergebnis = '(abgebrochen)'; Schreibe $antwort @{ fehler = 'abgebrochen' }; return }
       if ($z.Result -notmatch '"text_delta"|"type"\s*:\s*"result"') { continue }
       $e = ConvertFrom-Json $z.Result
       if ($e.type -eq 'stream_event') { Schreibe $antwort @{ mehr = [string]$e.event.delta.text } }
       elseif ($e.type -eq 'result') {
         $t = [string]$e.result
+        $ergebnis = if ($e.is_error) { "(Fehler) $t" } else { $t }
         if (-not $e.is_error) { Schreibe $antwort @{ fertig = $t }; Write-Host "$(Get-Date -Format HH:mm:ss)  beantwortet"; return }
         $art = if ($t -match 'authenticat|log ?in|OAuth') { 'abgemeldet' } elseif ($t -match 'limit') { 'limit' } else { 'fehler' }
         Write-Host "$(Get-Date -Format HH:mm:ss)  $t" -ForegroundColor Yellow
@@ -64,6 +84,7 @@ function Beantworte($anfrage, $antwort) {
   } finally {
     if ($p -and -not $p.HasExited) { try { if (-not $p.WaitForExit(1500)) { $p.Kill() } } catch { } }
     Remove-Item -LiteralPath $rollenDatei -ErrorAction SilentlyContinue
+    Lege-Ab $bild $text $ergebnis
   }
 }
 
@@ -72,6 +93,7 @@ $l.Prefixes.Add("http://127.0.0.1:$Port/")
 try { $l.Start() } catch { Write-Host "Der Helfer läuft schon oder Anschluss $Port ist belegt." -ForegroundColor Yellow; exit 1 }
 Write-Host 'Claude-Helfer läuft. Lass dieses Fenster offen und klick im Zeigerleser bei „Claude auf diesem Rechner“ auf „Einschalten“.'
 Write-Host 'Jede Antwort zählt zum Verbrauch deines Claude-Kontos. Zum Beenden das Fenster schließen.'
+if ($OhneAblage) { Write-Host 'Ausschnitte werden nicht abgelegt.' } else { Write-Host "Ausschnitte, gelesener Text und Antworten landen in $Ablage (die neuesten $Behalte)." }
 try {
   while ($true) {
     $warte = $l.GetContextAsync(); while (-not $warte.Wait(300)) { }
