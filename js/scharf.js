@@ -4,6 +4,13 @@ import { leinwand, stift, matrix, punkt } from './bild.js';
 
 const ANZAHL = 4, ALTER = 1200, GROESSTE = 2560, PB = 640, PH = 270;
 
+/** Viel unschärfer als die Aufnahmen, die zuletzt gut gelesen wurden? gute: deren Schärfewerte (aus messe). */
+export function zuUnscharf(s, gute, anteil = .45) {
+  if (gute.length < 3) return false;
+  const mitte = [...gute].sort((a, b) => a - b)[Math.floor(gute.length / 2)];
+  return s < mitte * anteil;
+}
+
 export class Schaerfste {
   constructor() { this.liste = []; this.frei = []; this.neu = null; this.probe = stift(leinwand(PB, PH)); }
   vergiss() { this.gibZurueck(this.liste.splice(0)); }

@@ -9,7 +9,9 @@ import { Schaerfste } from './js/scharf.js';
 import { Kamera, zoomZiel } from './js/kamera.js';
 import { verteileFelder } from './js/zeilen.js';
 import { lies, liesEntschaerft, bereite, frageBei, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, unlesbar, SCHRIFTPROBE } from './js/lesen.js';
-import { frage, frageHelfer, auftrag, ANTWORTEN, STUFEN } from './js/ki.js';
+import { frage, frageHelfer, auftrag, unsicher, ANTWORTEN, STUFEN } from './js/ki.js';
+import { Gedaechtnis, antwortZeilen } from './js/gedaechtnis.js';
+import { zuUnscharf } from './js/scharf.js';
 import { Szene, SEITEN, zeichneSeite, zeichneZeiger, zeichneMarkenseite, schraegeEcken, Film } from './js/szene.js';
 
 const erg = [];
@@ -279,9 +281,30 @@ try {
 } catch (e) { pruefe('Texterkennung', false, e.stack); }
 
 // --- Kurze Antwort: nur der Buchstabe
-{ const rollen = [];
-  for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { rollen.push(JSON.parse(o.body).rolle); return new Response('{"fertig":"b"}\n'); } });
+{ const rollen = [], aufwand = [];
+  for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { rollen.push(JSON.parse(o.body).rolle); aufwand.push(JSON.parse(o.body).aufwand); return new Response('{"fertig":"b"}\n'); } });
+  await frageHelfer({ lesung: { bild: new Uint8Array([1]), text: '' }, aufwand: 'high', abruf: async (u, o) => { aufwand.push(JSON.parse(o.body).aufwand); return new Response('{"fertig":"b"}\n'); } });
+  pruefe('Claude am Laptop denkt normal mittel, für eine zweite Meinung länger', aufwand.join() === 'medium,medium,medium,high', aufwand.join());
+  pruefe('… zweite Meinung nur bei unsicheren Kurzantworten', unsicher('Frage 1: b\nFrage 12: d?') && unsicher('b?') && !unsicher('Frage 6: ?, Frage am Rand abgeschnitten') && !unsicher('Frage 1: b\nFrage 2: a, c'));
+  pruefe('Prompt: Auswertungsseite liefert die Lösung, Haken werden verglichen', /\(Lösung\)/.test(rollen[0]) && /angekreuzt/.test(rollen[0]) && /\(Lösung\)/.test(rollen[1]));
   pruefe('Antwort der KI: voreingestellt je Frage nur Frage und Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /Beantworte jede Frage im Ausschnitt/.test(rollen[0]) && /„Frage 3: b“/.test(rollen[0]) && /jede in einer neuen Zeile/.test(rollen[1]) && rollen.every(r => /mehrere Antworten richtig/.test(r))); }
+// --- Gedächtnis je Frage und Abgleich mit den Lösungen
+{ const seite = 'Frage 4\nBisher nicht beantwortet\nErreichbare Punkte: 1,00\nEs wird der Einfluss der Werbeaktivität auf die politische Wahlentscheidung untersucht. Was ist die unabhängige Variable?\na. Keine abhängige Variable b. Die Werbeaktivität c. Die österreichische Bevölkerung d. Die Wahlentscheidung\nFrage markieren\nFrage 5\nBisher nicht beantwortet\nWelche Zielsetzungen haben inferenzstatistische Verfahren?\na. Die Stärke von Unterschieden einschätzen b. Vorhersagen treffen c. Häufigkeiten analysieren';
+  const g = new Gedaechtnis();
+  pruefe('Gedächtnis: neue Fragen sind unbekannt', !g.suche(seite));
+  g.merke(seite, 'Frage 4: b\nFrage 5: a, b', 'Claude am Laptop');
+  const wieder = g.suche(seite.replace('österreichische', 'osterreichische').replace('Erreichbare Punkte: 1,00', 'Erreichbare Punkte: 1.00'));
+  pruefe('… dieselben Fragen wieder im Bild: Antwort ohne neue Anfrage', wieder?.antwort === 'Frage 4: b\nFrage 5: a, b', wieder?.antwort);
+  const teil = g.suche(seite.split('Frage 5')[0] + 'Frage 5\nBisher nicht');
+  pruefe('… eine abgeschnittene Frage zählt nicht mit', teil?.antwort === 'Frage 4: b', teil?.antwort);
+  pruefe('… eine andere Frage mit derselben Nummer wird neu gefragt', !g.suche('Frage 4\nBisher nicht beantwortet\nWie heißt die Hauptstadt von Frankreich und an welchem Fluss liegt sie?\na. Paris b. Lyon c. Marseille'));
+  pruefe('… bei „Mit Begründung“ wird nicht die Kurzantwort genommen', !g.suche(seite, 'lang'));
+  const ab = g.merke(seite + '\nDie richtige Antwort ist: Die Werbeaktivität', 'Frage 4: b (Lösung)\nFrage 5: a, b, c (Lösung)', 'Claude am Laptop');
+  pruefe('… die Auswertungsseite wird mit den Antworten verglichen', ab === 'Abgleich mit den Lösungen: 1 von 2 richtig' && g.suche(seite)?.antwort === 'Frage 4: b (Lösung)\nFrage 5: a, b, c (Lösung)', `${ab} / ${g.suche(seite)?.antwort}`);
+  pruefe('… danach gilt die Lösung, keine neue Vermutung', !g.merke(seite, 'Frage 4: c', 'Claude am Laptop') && g.suche(seite)?.antwort.startsWith('Frage 4: b (Lösung)'));
+  pruefe('… Haken, „angekreuzt“ und offene Fragen stören nicht', antwortZeilen('Frage 14: b, c ✓\nFrage 8: a, d (angekreuzt: a)\nFrage 6: ?, abgeschnitten\nworum es geht').map(z => `${z.nr}=${z.antwort}`).join('|') === '14=b, c|8=a, d');
+  pruefe('Unscharf: nur wenn viel unschärfer als gut Gelesenes', zuUnscharf(30, [100, 90, 110, 95]) && !zuUnscharf(60, [100, 90, 110, 95]) && !zuUnscharf(1, [100, 90]));
+}
 // --- Unlesbar: Dann liest die KI das Foto
 pruefe('Nichts oder unsicher erkannt: Die KI bekommt das Bild trotzdem und soll es selbst lesen', unlesbar({ text: '', guete: 0 }) && unlesbar({ text: 'Wle vlele Belne', guete: 61 }) && !unlesbar({ text: 'Wie viele Beine?', guete: 92 }) && !unlesbar({ text: null, guete: 0 })
   && /selbst aus dem Foto/.test(auftrag({ text: '', guete: 0 })) && !/selbst aus dem Foto/.test(auftrag({ text: 'Wie viele Beine hat eine Spinne?', guete: 95 })));

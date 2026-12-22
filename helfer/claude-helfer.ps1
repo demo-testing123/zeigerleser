@@ -60,6 +60,7 @@ function Beantworte($anfrage, $antwort) {
   if ($anfrage.ContentLength64 -le 0 -or $anfrage.ContentLength64 -gt 6MB) { $antwort.StatusCode = 413; return }
   $d = ConvertFrom-Json (New-Object IO.StreamReader($anfrage.InputStream, $utf8)).ReadToEnd()
   $bild = [string]$d.bild; $text = [string]$d.text; $rolle = [string]$d.rolle
+  $aufwand = [string]$d.aufwand; if ($aufwand -notin 'low', 'medium', 'high', 'xhigh', 'max') { $aufwand = 'medium' }   # länger bei einer zweiten Meinung
   if ($bild -notmatch '\A[A-Za-z0-9+/]+={0,2}\z' -or $text.Length -gt 20000 -or $rolle.Length -gt 8000) { $antwort.StatusCode = 400; return }
   $antwort.ContentType = 'application/x-ndjson; charset=utf-8'; $antwort.SendChunked = $true
 
@@ -74,7 +75,7 @@ function Beantworte($anfrage, $antwort) {
   $s = New-Object Diagnostics.ProcessStartInfo $Claude
   $s.Arguments = '-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages' +
     ' --tools "" --restricted --safe-mode --strict-mcp-config --disable-slash-commands --no-session-persistence' +
-    " --model $Modell --effort medium --system-prompt-file `"$rollenDatei`""
+    " --model $Modell --effort $aufwand --system-prompt-file `"$rollenDatei`""
   $s.WorkingDirectory = $leer; $s.UseShellExecute = $false; $s.RedirectStandardInput = $true; $s.RedirectStandardOutput = $true; $s.StandardOutputEncoding = $utf8
   # Immer das angemeldete Konto nehmen, nie einen API-Schlüssel aus der Umgebung: Der würde extra kosten
   foreach ($n in @($s.EnvironmentVariables.Keys)) { if ($n -like 'ANTHROPIC_*' -or ($n -like 'CLAUDE*' -and $n -ne 'CLAUDE_CONFIG_DIR')) { $s.EnvironmentVariables.Remove($n) } }

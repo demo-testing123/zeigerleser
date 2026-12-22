@@ -26,11 +26,14 @@ export const ANTWORTEN = {
 Bei einer Auswahlfrage steht hinter dem Doppelpunkt nur der Buchstabe oder die Nummer der richtigen Antwort, bei mehreren richtigen etwa „Frage 3: a, c“. Schreib keine Begründung und nicht den Wortlaut der Antwort dazu. Bei einer anderen Frage oder Aufgabe steht dort nur das Ergebnis, höchstens ein kurzer Satz.
 Bei Auswahlfragen sind oft mehrere Antworten richtig, vor allem bei eckigen Kästchen. Prüf jede Antwortmöglichkeit einzeln und nenne alle richtigen. Genau eine ist nur richtig, wenn runde Knöpfe davorstehen oder die Frage es sagt. Achte auf Wörter wie „nicht“, „kein“ oder „unabhängig“ in der Frage.
 Fragen, die am Rand abgeschnitten sind, lässt du weg, außer der am Mauszeiger.
+Zeigt die Seite schon die Auswertung mit den richtigen Lösungen, etwa „Die richtige Antwort ist …“, nenne je Frage die angezeigte Lösung mit „(Lösung)“ dahinter, etwa „Frage 4: b (Lösung)“.
+Sind bei einer Frage schon Antworten angekreuzt, vergleiche sie mit deiner: Stimmen sie, setz „✓“ dahinter, etwa „Frage 14: b, c ✓“. Sonst schreib dahinter, was angekreuzt ist, etwa „Frage 8: a, c, d (angekreuzt: a, b)“.
 Steht keine Frage da, sag in einem Satz, worum es geht.
 Bist du dir nicht sicher, setz ein Fragezeichen dahinter, etwa „Frage 3: b?“. Ist bei einer Frage Entscheidendes unscharf oder abgeschnitten, schreib dort „?“ und in wenigen Worten, was fehlt.
 Stellt man dir danach eine eigene Frage dazu, antworte darauf normal und knapp.`,
   lang: `Beantworte jede Frage oder Aufgabe im Ausschnitt, in der Reihenfolge wie auf dem Bildschirm. Beginne jede in einer neuen Zeile mit der Nummer der Frage, etwa „Frage 3:“, oder, wenn sie keine hat, mit zwei bis vier Wörtern aus der Frage. Dann folgt die Antwort in einem Satz, bei Auswahlmöglichkeiten mit Buchstabe und Wortlaut, danach höchstens zwei kurze Sätze Begründung. Fragen, die am Rand abgeschnitten sind, lässt du weg, außer der am Mauszeiger.
 Bei Auswahlfragen sind oft mehrere Antworten richtig, vor allem bei eckigen Kästchen. Prüf jede Antwortmöglichkeit einzeln und nenne alle richtigen. Genau eine ist nur richtig, wenn runde Knöpfe davorstehen oder die Frage es sagt. Achte auf Wörter wie „nicht“, „kein“ oder „unabhängig“ in der Frage.
+Zeigt die Seite schon die Auswertung mit den richtigen Lösungen, nenne je Frage die angezeigte Lösung und schreib „(Lösung)“ dazu. Sind schon Antworten angekreuzt, sag, ob sie zu deiner Antwort passen.
 Steht keine Frage da, sag in ein bis zwei Sätzen, worum es geht.
 Ist etwas Entscheidendes unscharf oder abgeschnitten, sag genau, was fehlt, statt zu raten. Wenn du dir bei der Antwort nicht sicher bist, sag das.`
 };
@@ -161,7 +164,7 @@ function deuteOffen(nr, { message: text = '', metadata } = {}, warten = 0) {
   return new Ausfall(nr, String(metadata?.raw ?? text), warten);
 }
 
-async function frageClaude({ schluessel, modell, lesung, verlauf, antwort, eigene = '', beiText = () => {}, signal, abruf }) {
+async function frageClaude({ schluessel, modell, lesung, verlauf, antwort, eigene = '', aufwand, beiText = () => {}, signal, abruf }) {
   const { default: Anthropic } = await lade();
   const wahl = MODELLE[modell];
   const client = new Anthropic({ apiKey: schluessel, dangerouslyAllowBrowser: true, ...(abruf && { fetch: abruf }) });
@@ -170,7 +173,7 @@ async function frageClaude({ schluessel, modell, lesung, verlauf, antwort, eigen
     { type: 'text', text: auftrag(lesung, eigene) },
   ];
   const messages = [...verlauf, { role: 'user', content: inhalt }];
-  const anfrage = { model: modell, max_tokens: 16000, system: rolle(antwort), output_config: { effort: 'medium' }, messages };
+  const anfrage = { model: modell, max_tokens: 16000, system: rolle(antwort), output_config: { effort: aufwandVon(aufwand) }, messages };
   try {
     const strom = wahl.ausweich
       ? client.beta.messages.stream({ ...anfrage, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal })
@@ -192,17 +195,21 @@ export class Hinweis extends Error {}
 
 // --- Claude auf dem eigenen Rechner, über das kleine Programm im Ordner helfer ---
 const HELFER = 'http://127.0.0.1:8779';
+/** Wie lange Claude nachdenkt. Mehr bei einer zweiten Meinung. */
+const aufwandVon = a => ['low', 'medium', 'high', 'xhigh', 'max'].includes(a) ? a : 'medium';
+/** Kurzantwort mit „?“ wie „Frage 12: d?“: Dann lohnt eine zweite Meinung. Nicht bei „?, abgeschnitten“. */
+export const unsicher = (t = '') => t.split('\n').some(z => { const r = z.split(':').pop().trim(); return r.length > 1 && r.length <= 30 && r.endsWith('?') && !r.startsWith('?'); });
 const HELFER_FEHLER = {
   abgemeldet: 'Claude ist am Laptop abgemeldet. Gib dort in PowerShell „claude auth login“ ein und frag dann neu.',
   limit: 'Das Nutzungslimit deines Claude-Kontos ist gerade erreicht.', zeit: 'Claude am Laptop hat zu lange gebraucht.',
 };
 /** Läuft der Helfer? Der Browser fragt beim ersten Mal, ob die Seite auf diesen Rechner zugreifen darf. */
 export const helferDa = (abruf = (...a) => fetch(...a)) => abruf(`${HELFER}/zustand`, { signal: AbortSignal.timeout(60000) }).then(r => r.json()).then(d => d.helfer === 1).catch(() => false);
-export async function frageHelfer({ lesung, antwort, eigene = '', bisher = '', beiText = () => {}, abruf = (...a) => fetch(...a) }) {
+export async function frageHelfer({ lesung, antwort, eigene = '', bisher = '', aufwand, beiText = () => {}, abruf = (...a) => fetch(...a) }) {
   let r;
   try {
     r = await abruf(`${HELFER}/frage`, { method: 'POST', signal: AbortSignal.timeout(100000), headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rolle: rolle(antwort), text: auftrag(lesung, eigene) + (bisher ? `\n\nDeine bisherige Antwort:\n${bisher.slice(-6000)}` : ''), bild: base64(lesung.bild) }) });
+      body: JSON.stringify({ rolle: rolle(antwort), text: auftrag(lesung, eigene) + (bisher ? `\n\nDeine bisherige Antwort:\n${bisher.slice(-6000)}` : ''), bild: base64(lesung.bild), aufwand: aufwandVon(aufwand) }) });
   } catch { throw new Hinweis('Der Claude-Helfer am Laptop antwortet nicht. Läuft er noch?'); }
   if (!r.ok) throw new Hinweis(`Der Claude-Helfer am Laptop lehnt die Anfrage ab (${r.status}).`);
   const leser = r.body.pipeThrough(new TextDecoderStream()).getReader();

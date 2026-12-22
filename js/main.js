@@ -1,12 +1,13 @@
 import * as B from './bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './zeiger.js';
 import { bereite, lies, liesEntschaerft, enthaeltFrage, frageBei, fragezeilen, aehnlich, unlesbar, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
-import { frage, frageHelfer, helferDa, auftrag, MODELLE, ANTWORTEN, Hinweis } from './ki.js';
+import { frage, frageHelfer, helferDa, auftrag, unsicher, MODELLE, ANTWORTEN, Hinweis } from './ki.js';
+import { Gedaechtnis } from './gedaechtnis.js';
 import { anmeldeAdresse, zurueckVonAnmeldung, restHeute } from './anmelden.js';
 import { oeffne, verbinde, qrSvg, zufall } from './verbindung.js';
 import { Szene } from './szene.js';
 import { Zeigerfrei } from './zeigerfrei.js';
-import { Schaerfste } from './scharf.js';
+import { Schaerfste, zuUnscharf } from './scharf.js';
 import { Kamera, ZOOMSTUFE } from './kamera.js';
 
 const $ = id => document.getElementById(id);
@@ -483,6 +484,7 @@ for (const seite of ['links', 'rechts']) $('einrichten').querySelector(`.${seite
 
 // --- Lesen -------------------------------------------------------------------------------------
 let liest = false, wartet = null, letzteSignatur = null, vorab = null, seiteSeit = -1e9;
+const guteSchaerfe = [], gedaechtnis = new Gedaechtnis();      // Schärfe gut gelesener Aufnahmen; Antworten je Frage
 /** Nicht mit toBlob: Das stellt Chrome hinten an, solange die Kameraauswertung läuft, oft über eine Sekunde. */
 const alsJpeg = (c, guete = .86) => Uint8Array.from(atob(c.toDataURL('image/jpeg', guete).split(',')[1]), z => z.charCodeAt(0));
 
@@ -543,7 +545,10 @@ async function lese(vonHand = false) {
     letzteSignatur = sig;
     const l = { id: zufall(8), zeit: Date.now(), bild: await alsJpeg(c), text: null, guete: 0, x: a.x, y: a.y, hand: vonHand };
     verteile(l);
-    const erg = await besserLesen(auf, l);
+    const erg = await besserLesen(auf, l), s = Math.max(auf.s, scharf.beste(performance.now()));
+    // Nichts Sicheres gelesen und viel unschärfer als sonst: nicht an die KI, gleich noch einmal lesen
+    if (!unlesbar(erg)) { guteSchaerfe.push(s); guteSchaerfe.splice(0, guteSchaerfe.length - 12); }
+    else if (!vonHand && zuUnscharf(s, guteSchaerfe)) { l.unscharf = true; letzteSignatur = null; setTimeout(() => { if (letzte?.zustand === 'ruht') lese(); }, 1500); }
     Object.assign(l, { text: erg.text, guete: erg.guete, frage: frageBei(erg.zeilen ?? [], a.y) });
     verteile(l);
   } catch (e) {
@@ -556,7 +561,7 @@ async function lese(vonHand = false) {
 }
 const anAlle = d => { if (gaeste) leitung?.sende(d); laptop?.sende(d); };
 /** `ki`: Das filmende Gerät hat einen KI-Zugang und fragt selbst. Sonst fragt das Gerät, das anzeigt. */
-const lesungFuer = e => ({ art: 'lesung', id: e.id, zeit: e.zeit, bild: e.bild, text: e.text, frage: e.frage ?? '', guete: e.guete, x: e.x, y: e.y, hand: e.hand, neuesBild: !!e.neuesBild, bereich: einst.bereich, ki: kiDa() });
+const lesungFuer = e => ({ art: 'lesung', id: e.id, zeit: e.zeit, bild: e.bild, text: e.text, frage: e.frage ?? '', guete: e.guete, x: e.x, y: e.y, hand: e.hand, neuesBild: !!e.neuesBild, unscharf: !!e.unscharf, bereich: einst.bereich, ki: kiDa() });
 const antwortFuer = e => ({ art: 'antwort', id: e.id, antwort: e.antwort ?? '', denkt: !!e.denkt, stand: e.stand ?? '', fehler: e.fehler ?? '', von: e.von ?? '' });
 function verteile(l) { anAlle(lesungFuer(l)); empfange(l); }
 /** Nach dem Verbinden: die letzten Lesungen nachreichen. */
@@ -596,10 +601,10 @@ function vonKamera(d) {
   } else if (d.art === 'lage') { handyLage = String(d.text); if (amLaptop()) { lage(handyLage); maleSchritte(); } } else if (d.art === 'claude' && helfer) fragFuersHandy(d);
 }
 /** Das Handy bittet um Claude, weil die kostenlose KI ausfällt. */
-async function fragFuersHandy({ nr, bild, text, x, y, frage, antwort, eigene, bisher }) {
+async function fragFuersHandy({ nr, bild, text, x, y, frage, antwort, eigene, bisher, aufwand }) {
   let zuletzt = 0; const sende = d => handy?.sende({ art: 'claude', nr, ...d });
   try {
-    const a = await frageHelfer({ lesung: { bild: new Uint8Array(bild), text: String(text ?? ''), x, y, frage: String(frage ?? '') }, antwort: Object.hasOwn(ANTWORTEN, antwort) ? antwort : einst.antwort, eigene: String(eigene ?? '').slice(0, 600), bisher: String(bisher ?? ''),
+    const a = await frageHelfer({ lesung: { bild: new Uint8Array(bild), text: String(text ?? ''), x, y, frage: String(frage ?? '') }, antwort: Object.hasOwn(ANTWORTEN, antwort) ? antwort : einst.antwort, eigene: String(eigene ?? '').slice(0, 600), bisher: String(bisher ?? ''), aufwand: String(aufwand ?? ''),
       beiText: t => { if (performance.now() - zuletzt > 250) { zuletzt = performance.now(); sende({ text: t }); } } });
     sende({ fertig: a.text });
   } catch (e) { console.error(e); sende({ fehler: e instanceof Hinweis ? e.message : 'Claude am Laptop konnte nicht antworten.' }); }
@@ -609,11 +614,11 @@ async function fragFuersHandy({ nr, bild, text, x, y, frage, antwort, eigene, bi
 function empfange(l, fern = false, nurZeigen = false) {
   let e = lesungen.find(x => x.id === l.id);
   if (!e) {
-    e = { id: l.id, zeit: l.zeit, text: l.text, frage: l.frage, guete: l.guete, x: l.x, y: l.y, hand: l.hand, bild: new Uint8Array(l.bild) };
+    e = { id: l.id, zeit: l.zeit, text: l.text, frage: l.frage, guete: l.guete, x: l.x, y: l.y, hand: l.hand, unscharf: !!l.unscharf, bild: new Uint8Array(l.bild) };
     lesungen.unshift(e); baueKarte(e);
     for (const alt of lesungen.splice(40)) { URL.revokeObjectURL(alt.url); alt.karte.remove(); }
   } else if (l.text != null) {
-    Object.assign(e, { text: l.text, guete: l.guete, frage: l.frage });
+    Object.assign(e, { text: l.text, guete: l.guete, frage: l.frage, unscharf: !!l.unscharf });
     if (l.neuesBild) { URL.revokeObjectURL(e.url); e.bild = new Uint8Array(l.bild); e.url = e.karte.querySelector('img').src = URL.createObjectURL(new Blob([e.bild], { type: 'image/jpeg' })); }
   }
   e.fern = fern;
@@ -621,7 +626,10 @@ function empfange(l, fern = false, nurZeigen = false) {
   if (nurZeigen || e.gefragt || !kiDa() || e.text == null) return;
   // Erkennt die Texterkennung nichts Sicheres, liest die KI das Bild selbst: Es geht immer mit
   if (einst.auto === 'immer' || (einst.auto === 'frage' && (enthaeltFrage(e.text) || unlesbar(e)))) {
-    const bekannt = !e.hand && lesungen.find(x => x !== e && x.antwort && !x.denkt && !x.fehler && x.text && aehnlich(x.text, e.text) > .8
+    if (e.unscharf && !e.hand) { e.fehler = 'Zu unscharf zum Lesen. Halt das Handy ruhig, gleich wird noch einmal gelesen. Oder tipp auf „Fragen“.'; zeige(e); return; }
+    const gemerkt = !e.hand && gedaechtnis.suche(e.text, einst.antwort);       // dieselben nummerierten Fragen schon beantwortet
+    if (gemerkt) { Object.assign(e, { antwort: gemerkt.antwort, von: `${gemerkt.von} · gemerkt`, gefragt: true, gespraech: null }); zeige(e); return; }
+    const bekannt = !e.hand && !unlesbar(e) && lesungen.find(x => x !== e && x.antwort && !x.denkt && !x.fehler && x.text?.length >= 25 && !unlesbar(x) && aehnlich(x.text, e.text) > .8
       && (!x.frage || !e.frage || aehnlich(x.frage, e.frage) > .95));          // zwei Fragen nah beieinander: gleicher Ausschnitt, andere Antwort
     if (bekannt) { Object.assign(e, { antwort: bekannt.antwort, gespraech: bekannt.gespraech, von: bekannt.von, gefragt: true }); zeige(e); } else frageKi(e);
   }
@@ -656,14 +664,14 @@ function male(e) {
 }
 const wartend = new Map(); let wartNr = 0;
 /** Am Handy: Claude am gekoppelten Laptop fragen. */
-const ueberLaptop = ({ lesung: { bild, text, x, y, frage }, antwort, eigene, bisher, beiText }) => new Promise((ok, ab) => {
+const ueberLaptop = ({ lesung: { bild, text, x, y, frage }, antwort, eigene, bisher, aufwand, beiText }) => new Promise((ok, ab) => {
   const nr = ++wartNr, ende = (f, w) => { clearTimeout(uhr); wartend.delete(nr); f(w); }, uhr = setTimeout(() => ende(ab, new Hinweis('Claude am Laptop antwortet nicht.')), 105000);
   wartend.set(nr, d => {
     if (d.fehler) ende(ab, new Hinweis(String(d.fehler)));
     else if (d.fertig != null) ende(ok, { text: String(d.fertig), gekuerzt: false, dollar: 0, von: 'Claude am Laptop' });
     else beiText(String(d.text));
   });
-  if (!laptop?.sende({ art: 'claude', nr, bild, text, x, y, frage, antwort, eigene, bisher })) ende(ab, new Hinweis('Der Laptop ist gerade nicht verbunden.'));
+  if (!laptop?.sende({ art: 'claude', nr, bild, text, x, y, frage, antwort, eigene, bisher, aufwand })) ende(ab, new Hinweis('Der Laptop ist gerade nicht verbunden.'));
 });
 async function frageKi(e, eigene = '') {
   if (e.denkt) return false;
@@ -679,13 +687,13 @@ async function frageKi(e, eigene = '') {
   Object.assign(e, { gefragt: true, denkt: true, stand: '', fehler: null, antwort: vorher }); zeige(e);
   try {
     const beiStand = t => { e.stand = t; zeige(e); }, beiText = t => { e.antwort = vorher + t; zeige(e, true); }, ersatz = helfer || laptopHilft;
-    const amLaptop = () => (helfer ? frageHelfer : ueberLaptop)({ lesung: e, antwort: einst.antwort, eigene, bisher: eigene ? alt ?? '' : '', beiText });
-    const offen = knapp => frage({ schluessel: schluessel(), modell: einst.ki, antwort: einst.antwort, lesung: e, eigene, knapp, beiStand, beiText });
-    let a;
+    const amLaptop = aufwand => (helfer ? frageHelfer : ueberLaptop)({ lesung: e, antwort: einst.antwort, eigene, bisher: eigene ? alt ?? '' : '', aufwand, beiText });
+    const offen = (knapp, aufwand) => frage({ schluessel: schluessel(), modell: einst.ki, antwort: einst.antwort, lesung: e, eigene, knapp, aufwand, beiStand, beiText });
+    let a, weg = 'offen';
     if (ersatz && einst.zuerst === 'laptop' && (!schluessel() || einst.ki === 'kostenlos')) {
       // Claude am Laptop zuerst: Die kostenlose KI ist oft gedrosselt. Sie springt nur ein, wenn er ausfällt.
       beiStand('Claude am Laptop prüft …');
-      try { a = await amLaptop(); } catch (f) {
+      try { a = await amLaptop(); weg = 'laptop'; } catch (f) {
         if (!schluessel()) throw f;
         console.warn(f); beiText(''); beiStand(`${f instanceof Hinweis ? f.message : 'Claude am Laptop antwortet nicht.'} Ich frage die kostenlose KI …`);
       }
@@ -696,9 +704,15 @@ async function frageKi(e, eigene = '') {
         if (!ersatz) throw f;
         console.warn(f); grund = f instanceof Hinweis ? `${f.message} ` : '';
       }
-      if (!a) { beiText(''); beiStand(`${grund}Claude am Laptop prüft …`); a = await amLaptop(); }
+      if (!a) { beiText(''); beiStand(`${grund}Claude am Laptop prüft …`); a = await amLaptop(); weg = 'laptop'; }
+    }
+    // Unsicher („Frage 12: d?“): Claude denkt noch einmal länger nach
+    if (!eigene && einst.antwort === 'kurz' && unsicher(a.text) && (weg === 'laptop' || (schluessel() && MODELLE[einst.ki]?.dienst === 'claude'))) {
+      beiText(''); beiStand('Unsicher. Claude denkt länger darüber nach …'); e.gespraech = null;
+      try { const b = await (weg === 'laptop' ? amLaptop('high') : offen(false, 'high')); a = { ...b, von: `${b.von}, nachgeprüft`, dollar: a.dollar + b.dollar }; } catch (f) { console.warn(f); }
     }
     e.runden = 0; e.antwort = vorher + a.text; e.von = a.von; ausgaben += a.dollar;
+    if (!eigene) { const abgleich = gedaechtnis.merke(e.text, a.text, a.von, einst.antwort); if (abgleich) e.von = `${a.von} · ${abgleich}`; }
     if (a.gekuerzt) e.fehler = 'Die Antwort wurde abgeschnitten.';
   } catch (f) {
     console.error(f); e.antwort = alt;
