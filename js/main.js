@@ -118,7 +118,7 @@ async function starteKamera() {
     melde(null); wach(); fuelleKameras(); ladeErkennung(); meldeZoom();
     // Die Belichtung braucht einen Moment, erst dann nach dem Bildschirm suchen
     eingerichtet = false; schriftStand = null; markenZeit = -1e9;
-    if (bekannteForm) melde('Richte das Handy so aus, dass alle vier Marken im Bild sind.', 0);
+    if (bekannteForm) melde('Halte das Handy so, dass es den Laptop-Bildschirm sieht. Den Rest erkennt es selbst.', 8000);
     else setTimeout(() => { if (rolle === 'kamera' && !eingerichtet) sucheEcken(true); }, 900);
   } catch (e) {
     if (einst.kamera && e.name === 'OverconstrainedError') { einst.kamera = ''; sichere(); return starteKamera(); }
@@ -143,49 +143,60 @@ function sucheEcken(vonSelbst = false) {
   if (vonSelbst) { ecken = [{ x: .1, y: .1 }, { x: .9, y: .1 }, { x: .9, y: .9 }, { x: .1, y: .9 }]; eckenAn(true); }
 }
 
-/** Nicht eingerichtet: Das ganze Kamerabild gilt als Bildschirm. Liegt das Handy quer und ist das Kamerabild hochkant
- *  (Drehsperre), steht die Schrift darin quer: Texterkennung und Zeigersuche finden nichts. Dann das Bild aufrichten.
- *  Nur wenn die Form nicht passt (hochkant statt quer); ein quer liegendes Bild wird nie gedreht. Die beste Richtung
- *  muss klar besser lesbar sein, auch in einer zweiten Aufnahme. */
-const VOLL = [0, 1, 2, 3].map(k => B.drehe(B.VOLLBILD, k));
-const vollIndex = () => VOLL.findIndex(e => e.every((p, i) => Math.abs(p.x - ecken[i].x) < 1e-9 && Math.abs(p.y - ecken[i].y) < 1e-9));
-const querBei = k => B.schaetze(VOLL[k], quelle.b, quelle.h).form > 1;
-let richtungZeit = -1e9, richtungLaeuft = false, richtung = { fuer: '', fertig: -1, versuche: 0 };
+/** Ohne Marken gilt das ganze Kamerabild als Bildschirm. Das Handy liegt meist quer; mit Drehsperre kommt das Kamerabild
+ *  dann hochkant, und die Schrift steht darin quer: Texterkennung und Zeigersuche finden nichts. Deshalb wird ein hochkantes
+ *  Bild sofort um 90° gedreht, in die Richtung, die der Lagesensor nahelegt (sonst nach rechts). Danach entscheidet die
+ *  Texterkennung, ob es so bleibt, andersherum gehört oder doch ungedreht (Handy hochkant gehalten). Ein Bild, dessen
+ *  Form schon passt, wird nie gedreht. */
+const formVon = q => B.schaetze(q, quelle.b, quelle.h).form;
 const sollQuer = () => (bekannteForm ?? 16 / 9) > 1;
+const istGanzesBild = () => [0, 1, 2, 3].some(k => B.drehe(B.VOLLBILD, k).every((p, i) => Math.abs(p.x - ecken[i].x) < 1e-6 && Math.abs(p.y - ecken[i].y) < 1e-6));
+let schwere = null;                                // Richtung der Schwerkraft in Grad, 0 = Handy aufrecht, 90 = quer, linke Seite unten
+addEventListener('devicemotion', e => {
+  const g = e.accelerationIncludingGravity;
+  if (g?.x != null && g?.y != null && Math.hypot(g.x, g.y) > 4) schwere = Math.atan2(g.x, g.y) * 180 / Math.PI;
+}, { passive: true });
+const sensorDrehung = () => schwere == null || (screen.orientation?.angle ?? 0) !== 0 ? null : Math.abs(schwere - 90) < 35 ? 1 : Math.abs(schwere + 90) < 35 ? 3 : null;
+let richtungZeit = -1e9, richtungLaeuft = false, richtung = { fuer: '', gedreht: 0, fertig: false, sicher: false, versuche: 0 };
 function richtungStand() {
   const fuer = `${quelle.b}x${quelle.h}`;
-  if (richtung.fuer !== fuer) richtung = { fuer, fertig: -1, versuche: 0 };
+  if (richtung.fuer !== fuer) richtung = { fuer, gedreht: 0, fertig: false, sicher: false, versuche: 0 };
   return richtung;
 }
-/** Solange die Richtung noch geprüft wird, nicht lesen: Sonst gingen quer liegende Ausschnitte an Claude. */
-function richtungOffen() {
-  if (eingerichtet || eckModus || !quelle) return false;
-  const j = vollIndex(), r = richtungStand();
-  return j >= 0 && querBei(j) !== sollQuer() && r.fertig !== j && r.versuche < 6;    // nach sechs vergeblichen Versuchen trotzdem lesen
-}
+const ohneMarken = () => !eingerichtet && !eckModus && !!quelle;
+/** Noch nicht sicher, ob die Drehung stimmt. Dann nicht lesen, sonst gingen quer liegende Ausschnitte an Claude; außer der
+ *  Lagesensor hat die Richtung schon bestätigt. Nach sechs vergeblichen Versuchen (etwa keine Schrift zu sehen) trotzdem. */
+const richtungOffen = () => ohneMarken() && richtungStand().gedreht && !richtung.fertig && !richtung.sicher && richtung.versuche < 6;
 async function pruefeRichtung(t) {
-  if (richtungLaeuft || t - richtungZeit < 4000 || !richtungOffen()) return;
-  const jetzt = vollIndex(), soll = sollQuer(), stand = richtungStand();
+  if (!ohneMarken() || richtungLaeuft) return;
+  const stand = richtungStand();
+  if (!stand.gedreht && !stand.fertig && (formVon(ecken) > 1) !== sollQuer()) {              // hochkant: sofort drehen
+    const k = sensorDrehung() ?? 1;
+    ecken = B.drehe(ecken, k); Object.assign(stand, { gedreht: k, sicher: sensorDrehung() != null });
+    finder = null; letzte = null; letzteSignatur = null; zeigerfrei.vergiss(); scharf.vergiss(); wirfVorab();
+    return;
+  }
+  if (!stand.gedreht || stand.fertig || t - richtungZeit < (stand.versuche < 6 ? 3000 : 15000)) return;
+  const basis = ecken, zurueck = (4 - stand.gedreht) % 4;
   richtungZeit = t; richtungLaeuft = true;
   try {
-    const kandidaten = [0, 1, 2, 3].filter(i => querBei(i) === soll);              // zwei Richtungen, 180° auseinander
     const messe = async () => {
-      const w = {};
-      for (const i of [jetzt, ...kandidaten]) {
-        const e = VOLL[i], r = await lies(B.entzerre(quelle.el, quelle.b, quelle.h, e, { u0: 0, v0: 0, u1: 1, v1: 1 }, 1800, B.schaetze(e, quelle.b, quelle.h).form), true);
-        w[i] = (r.text.match(/\p{L}/gu) ?? []).length * Math.max(0, r.guete) / 100;      // gelesene Buchstaben, gewichtet mit der Sicherheit
+      const w = [];
+      for (const k of [0, 2, zurueck]) {                                           // so wie jetzt, andersherum, ungedreht
+        const q = B.drehe(basis, k), r = await lies(B.entzerre(quelle.el, quelle.b, quelle.h, q, { u0: 0, v0: 0, u1: 1, v1: 1 }, 1800, formVon(q)), true);
+        w[k] = (r.text.match(/\p{L}/gu) ?? []).length * Math.max(0, r.guete) / 100;      // gelesene Buchstaben, gewichtet mit der Sicherheit
       }
-      const [k, anders] = [...kandidaten].sort((i, j) => w[j] - w[i]);
-      if (w[k] >= 6 && w[k] >= w[anders] * 2 + 2 && w[k] >= w[jetzt] * 1.5 + 4) return k;
-      return w[jetzt] >= 8 && w[jetzt] >= w[k] ? jetzt : -1;                       // so wie es ist, liest es sich am besten
+      const [k, a, b] = [0, 2, zurueck].sort((i, j) => w[j] - w[i]);
+      if (k === 0) return w[0] >= 8 ? 0 : -1;                                        // so wie jetzt liest es sich am besten
+      return w[k] >= 6 && w[k] >= Math.max(w[a], w[b]) * 2 + 2 ? k : -1;
     };
     const k = await messe(), k2 = k < 0 ? k : await messe();
-    if (eingerichtet || vollIndex() !== jetzt) return;
+    if (eingerichtet || ecken !== basis) return;
     if (k < 0 || k2 !== k) { stand.versuche++; return; }
-    stand.fertig = k;
-    if (k === jetzt) return;
-    ecken = VOLL[k]; finder = null; letzte = null; letzteSignatur = null; zeigerfrei.vergiss(); scharf.vergiss(); wirfVorab();
-    melde('Das Kamerabild lag quer zur Schrift, jetzt ist es aufgerichtet. Zuverlässiger wird es, wenn das Handy die vier Marken sieht: am Laptop „Neu ausrichten“.', 9000);
+    stand.fertig = true;
+    if (k === 0) return;
+    ecken = B.drehe(basis, k); finder = null; letzte = null; letzteSignatur = null; zeigerfrei.vergiss(); scharf.vergiss(); wirfVorab();
+    melde(k === 2 ? 'Das Bild stand auf dem Kopf, jetzt ist es richtig herum.' : 'Das Handy wird hochkant gehalten, das Bild bleibt ungedreht.', 6000);
   } catch (f) { console.warn('Ausrichtung nach der Schrift:', f); } finally { richtungLaeuft = false; }
 }
 /** Dem Laptop sagen, ob das Handy auf dessen Bildschirm ausgerichtet ist. */
@@ -335,7 +346,7 @@ function trenneLaptop() { laptop?.schliesse(); laptop = null; aus = null; drin =
 /** Zoomen ist ein Ausschnitt aus der Bildmitte: Die Ecken des Bildschirms rücken um denselben Faktor nach außen. */
 function skaliereEcken(k) {
   if (k === 1) return;
-  ecken = ecken.map(p => ({ x: .5 + (p.x - .5) * k, y: .5 + (p.y - .5) * k }));
+  if (!istGanzesBild()) ecken = ecken.map(p => ({ x: .5 + (p.x - .5) * k, y: .5 + (p.y - .5) * k }));      // ohne Marken bleibt es das ganze Bild
   zeigerfrei.vergiss(); scharf.vergiss(); wirfVorab(); meldeZoom();
 }
 /** Am Handy (Knöpfe, zwei Finger) oder vom Laptop aus. Sind die Marken zu sehen, werden sie danach neu gesucht. */
@@ -504,9 +515,8 @@ function maleSchritte() {
   if (!amLaptop()) return;
   const e = lesungen.find(x => x.gefragt || x.antwort || x.denkt || x.fehler), liestGerade = lesungen[0]?.text === null || /^liest/.test(handyLage);
   const zeile = (id, stand, text) => { const z = schritte.querySelector(`[data-schritt=${id}]`); z.dataset.stand = stand; z.querySelector('dd').textContent = text; };
-  const schief = handys && handyAusgerichtet === false;
-  zeile('handy', handys && !schief ? 'fertig' : 'fehler', !handys ? 'getrennt, verbindet sich wieder …' : schief
-    ? 'verbunden, aber nicht ausgerichtet: Es hat die vier Marken nicht gesehen, so wird schlecht gelesen. „Neu ausrichten“ zeigt sie noch einmal.' : 'verbunden und ausgerichtet');
+  zeile('handy', handys ? 'fertig' : 'fehler', !handys ? 'getrennt, verbindet sich wieder …'
+    : handyAusgerichtet === false ? 'verbunden, ohne Marken: nimmt das ganze Kamerabild und richtet es selbst aus' : 'verbunden und ausgerichtet');
   zeile('lesen', !handys ? 'offen' : liestGerade ? 'laeuft' : 'fertig', !handys ? '' : liestGerade ? 'liest die Stelle an der Maus …' : handyLage || 'wartet auf die Maus');
   zeile('ki', !e ? 'offen' : e.denkt ? 'laeuft' : e.fehler ? 'fehler' : 'fertig', !e ? 'wartet auf eine Frage' : e.denkt ? e.stand || 'prüft …' : e.fehler ? 'ohne Antwort, siehe unten' : `beantwortet${e.von ? ` von ${e.von}` : ''}`);
 }
