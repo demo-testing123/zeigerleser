@@ -9,7 +9,7 @@ import { Schaerfste } from './js/scharf.js';
 import { Kamera, zoomZiel } from './js/kamera.js';
 import { verteileFelder } from './js/zeilen.js';
 import { lies, liesEntschaerft, bereite, frageBei, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, unlesbar, gleicheLesung, SCHRIFTPROBE } from './js/lesen.js';
-import { frage, frageHelfer, auftrag, unsicher, ANTWORTEN, STUFEN } from './js/ki.js';
+import { frage, frageHelfer, auftrag, unsicher, ANTWORTEN } from './js/ki.js';
 import { Gedaechtnis, antwortZeilen } from './js/gedaechtnis.js';
 import { zuUnscharf } from './js/scharf.js';
 import { Szene, SEITEN, zeichneSeite, zeichneZeiger, zeichneMarkenseite, schraegeEcken, Film } from './js/szene.js';
@@ -281,10 +281,10 @@ try {
 } catch (e) { pruefe('Texterkennung', false, e.stack); }
 
 // --- Kurze Antwort: nur der Buchstabe
-{ const rollen = [], aufwand = [];
-  for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { rollen.push(JSON.parse(o.body).rolle); aufwand.push(JSON.parse(o.body).aufwand); return new Response('{"fertig":"b"}\n'); } });
-  await frageHelfer({ lesung: { bild: new Uint8Array([1]), text: '' }, aufwand: 'high', abruf: async (u, o) => { aufwand.push(JSON.parse(o.body).aufwand); return new Response('{"fertig":"b"}\n'); } });
-  pruefe('Claude am Laptop denkt normal mittel, für eine zweite Meinung länger', aufwand.join() === 'medium,medium,medium,high', aufwand.join());
+{ const rollen = [], aufwand = [], modell = [];
+  for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { const d = JSON.parse(o.body); rollen.push(d.rolle); aufwand.push(d.aufwand); modell.push(d.modell); return new Response('{"fertig":"b"}\n'); } });
+  await frageHelfer({ lesung: { bild: new Uint8Array([1]), text: '' }, aufwand: 'high', modell: 'opus', abruf: async (u, o) => { const d = JSON.parse(o.body); aufwand.push(d.aufwand); modell.push(d.modell); return new Response('{"fertig":"b"}\n'); } });
+  pruefe('Claude am Laptop: normal Sonnet mit mittlerem Aufwand, zur zweiten Meinung Opus mit mehr', aufwand.join() === 'medium,medium,medium,high' && modell.join() === 'sonnet,sonnet,sonnet,opus', `${aufwand} | ${modell}`);
   pruefe('… zweite Meinung nur bei unsicheren Kurzantworten', unsicher('Frage 1: b\nFrage 12: d?') && unsicher('b?') && !unsicher('Frage 6: ?, Frage am Rand abgeschnitten') && !unsicher('Frage 1: b\nFrage 2: a, c'));
   pruefe('Prompt: Auswertungsseite liefert die Lösung, Haken werden verglichen', /\(Lösung\)/.test(rollen[0]) && /angekreuzt/.test(rollen[0]) && /\(Lösung\)/.test(rollen[1]));
   pruefe('Antwort der KI: voreingestellt je Frage nur Frage und Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /Beantworte jede Frage im Ausschnitt/.test(rollen[0]) && /„Frage 3: b“/.test(rollen[0]) && /jede in einer neuen Zeile/.test(rollen[1]) && rollen.every(r => /mehrere Antworten richtig/.test(r))); }
@@ -377,50 +377,17 @@ try {
   pruefe('Claude: falscher Schlüssel wird verständlich gemeldet', /Schlüssel stimmt nicht/.test(falsch), falsch);
   const nein = await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => new Response(sse('claude-haiku-5-5', 'refusal'), { headers: { 'content-type': 'text/event-stream' } }) }).catch(e => e.message);
   pruefe('Claude: Ablehnung wird gemeldet', /abgelehnt/.test(nein));
+  const seite = await (await fetch('index.html')).text();
+  pruefe('Keine kostenlose KI mehr: OpenRouter ist nicht mehr erlaubt, Claude-API und Helfer schon', !/openrouter/i.test(seite) && /connect-src[^;"]*api\.anthropic\.com[^;"]*127\.0\.0\.1:8779/.test(seite));
 
-  // Offene KI über OpenRouter, ebenfalls nachgebaut
-  const teile = [': OPENROUTER PROCESSING\n\n', 'data: {"model":"google/gemma-4-31b-it:free","choices":[{"delta":{"content":"b) Mer"}}]}\n\nda', 'ta: {"choices":[{"delta":{"content":"kur – nächster"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'];
-  const offen = [], strom = () => new Response(new ReadableStream({ start(c) { teile.forEach(t => c.enqueue(new TextEncoder().encode(t))); c.close(); } }));
-  const abrufOffen = async (url, o) => { offen.push({ url, kopf: o.headers, leib: JSON.parse(o.body) }); return strom(); };
-  const l2 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet?', x: .5, y: .4 }, ohneNetz = { modelle: async () => null, warte: async () => {} };
-  const b = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, abruf: abrufOffen, ...ohneNetz });
-  const a1 = offen[0].leib;
-  pruefe('Offene KI: Antwort aus zerteiltem Strom, Modellname, keine Kosten', b.text === 'b) Merkur – nächster' && b.von === 'gemma-4-31b-it' && b.dollar === 0, b.text);
-  pruefe('Offene KI: nur kostenlose Modelle werden angefragt', STUFEN.flatMap(s => s.modelle).every(m => /:free$|^openrouter\/free$/.test(m)) && a1.models.length && !a1.model);
-  pruefe('Offene KI: Bild und Text gehen mit', a1.messages[0].role === 'system' && a1.messages[1].content[1].image_url.url.startsWith('data:image/jpeg;base64,/9j/'.slice(0, 23)));
-  await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l2, eigene: 'Und warum?', abruf: abrufOffen, ...ohneNetz });
-  pruefe('Offene KI: Rückfrage hängt am Gespräch', offen[1].leib.messages.length === 4 && offen[1].leib.messages[3].content === 'Und warum?');
-  await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung: l2, abruf });
-  pruefe('Wechsel zu Claude beginnt ein neues Gespräch mit Bild', rufe.at(-1).leib.messages.length === 1 && rufe.at(-1).leib.messages[0].content[0].type === 'image');
-  const ohnePause = () => STUFEN.forEach(s => { s.pause = 0; }), fehlschlag = (nr, text = '') => new Response(JSON.stringify({ error: { code: nr, message: text } }), { status: nr });
-  const meldung = async (nr, text, zaehle = {}) => { ohnePause(); return frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { bild: new Uint8Array(3), text: '' }, abruf: async () => { zaehle.n = (zaehle.n ?? 0) + 1; return fehlschlag(nr, text); }, ...ohneNetz }).catch(e => e.message); };
   {
-    // Erste Stufe überlastet (503), zweite bricht mitten in der Antwort ab, dritte antwortet
-    ohnePause(); const weg = [], gezeigt = [], abbruch = 'data: {"choices":[{"delta":{"content":"Halb"}}]}\n\ndata: {"error":{"code":503,"message":"provider overloaded"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}\n\n';
-    const l3 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet ist der Sonne am nächsten?', guete: 95 };
-    const c = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l3, beiText: t => gezeigt.push(t), ...ohneNetz,
-      abruf: async (u, o) => { weg.push(JSON.parse(o.body)); return weg.length === 1 ? fehlschlag(503, 'overloaded') : weg.length === 2 ? new Response(abbruch) : strom(); } });
-    pruefe('Offene KI: bei 503 und Abbruch springt die nächste Stufe ein', c.text === 'b) Merkur – nächster' && weg.length === 3 && new Set(weg.map(w => w.models[0])).size === 3 && gezeigt.includes('Halb') && gezeigt.at(-1) === 'b) Merkur – nächster', `${weg.length} Anfragen`);
-    pruefe('… Textmodelle bekommen kein Bild, Bildmodelle schon', weg.every(w => JSON.stringify(w).includes('image_url') === STUFEN.find(s => s.modelle.includes(w.models[0])).bild));
-    const danach = []; await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { ...l3, gespraech: null }, ...ohneNetz, abruf: async (u, o) => { danach.push(JSON.parse(o.body).models[0]); return strom(); } });
-    pruefe('… die nächste Frage geht gleich an eine Stufe, die läuft', danach.length === 1 && danach[0] === weg[2].models[0], danach[0]);
-    ohnePause(); const unsicher = []; await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { ...l3, guete: 40, gespraech: null }, ...ohneNetz, abruf: async (u, o) => { unsicher.push(JSON.parse(o.body).models[0]); return fehlschlag(503); } }).catch(() => {});
-    pruefe('… unsicher Gelesenes geht nur an Modelle, die das Bild sehen', unsicher.length === 3 && unsicher.every(m => STUFEN.find(s => s.modelle.includes(m)).bild));
-    ohnePause(); const weniger = []; await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: { ...l3, gespraech: null }, ...ohneNetz, modelle: async () => new Set(['google/gemma-4-26b-a4b-it:free']), abruf: async (u, o) => { weniger.push(JSON.parse(o.body).models); return strom(); } });
-    pruefe('… abgeschaffte Modelle werden nicht mehr gefragt', weniger[0].join() === 'google/gemma-4-26b-a4b-it:free');
-  }
-  {
-    ohnePause(); let n = 0; const l4 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet ist der Sonne am nächsten?', guete: 95, x: .5, y: .5 };
-    const f = await frage({ schluessel: 'platzhalter', modell: 'kostenlos', lesung: l4, knapp: true, ...ohneNetz, abruf: async () => { n++; return fehlschlag(503); } }).catch(e => e.message);
-    pruefe('Mit Claude als Ersatz gibt die kostenlose KI nach zwei Ausfällen auf und nennt je Modell den Grund', n === 2 && /^Kostenlose KI fällt aus: gemma-4-31b-it ist überlastet, nemotron-3\.5-lightning ist überlastet\.$/.test(f), f);
+    const l4 = { bild: new Uint8Array([255, 216, 255]), text: 'Welcher Planet ist der Sonne am nächsten?', guete: 95, x: .5, y: .5 };
     let weg; const gezeigt = [], antwort = z => async (u, o) => { weg = { u, ...JSON.parse(o.body) }; return new Response(z.map(d => JSON.stringify(d) + '\n').join('')); };
     const c = await frageHelfer({ lesung: l4, eigene: 'Und warum?', bisher: 'Merkur', beiText: x => gezeigt.push(x), abruf: antwort([{ mehr: 'b) ' }, { mehr: 'Merkur' }, { fertig: 'b) Merkur' }]) });
     pruefe('Claude am Laptop: Bild, Text und Rückfrage gehen nur an diesen Rechner, Antwort kommt laufend', weg.u === 'http://127.0.0.1:8779/frage' && weg.bild === '/9j/' && /Welcher Planet/.test(weg.text) && /Und warum\?/.test(weg.text) && /Merkur/.test(weg.text) && weg.rolle.length > 200 && c.text === 'b) Merkur' && gezeigt.join('|') === 'b) |b) Merkur');
     const schlecht = async z => frageHelfer({ lesung: l4, abruf: z }).catch(e => e.message);
     pruefe('… abgemeldet, abgebrochen und nicht gestartet sind verständlich', /claude auth login/.test(await schlecht(antwort([{ fehler: 'abgemeldet' }]))) && /abgebrochen/.test(await schlecht(antwort([{ mehr: 'Halb' }]))) && /Läuft er noch/.test(await schlecht(async () => { throw new TypeError('Failed to fetch'); })));
   }
-  const tag = {};
-  pruefe('Offene KI: Tagesgrenze, Überlastung und Abmeldung verständlich', /für heute/.test(await meldung(429, 'Rate limit exceeded: free-models-per-day', tag)) && tag.n === 1 && /überlastet, der Anbieter drosselt/.test(await meldung(429, 'upstream')) && /nicht innerhalb von 25 Sekunden/.test(await meldung(408, '')) && /neu anmelden/.test(await meldung(401, '')) && /Privacy/.test(await meldung(404, 'No endpoints found')));
 } catch (e) { pruefe('KI-Anbindung', false, e.stack); }
 
 document.getElementById('summe').textContent = `${erg.filter(Boolean).length} von ${erg.length} Prüfungen bestanden`;

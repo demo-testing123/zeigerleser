@@ -3,7 +3,6 @@ import { BewegungsFinder, FarbFinder, farbeTaugt } from './zeiger.js';
 import { bereite, lies, liesEntschaerft, enthaeltFrage, frageBei, fragezeilen, aehnlich, unlesbar, gleicheLesung, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
 import { frage, frageHelfer, helferDa, auftrag, unsicher, MODELLE, ANTWORTEN, Hinweis } from './ki.js';
 import { Gedaechtnis } from './gedaechtnis.js';
-import { anmeldeAdresse, zurueckVonAnmeldung, restHeute } from './anmelden.js';
 import { oeffne, verbinde, qrSvg, zufall } from './verbindung.js';
 import { Szene } from './szene.js';
 import { Zeigerfrei } from './zeigerfrei.js';
@@ -14,21 +13,24 @@ const $ = id => document.getElementById(id);
 const oben = $('oben'), ox = oben.getContext('2d');
 
 // --- Einstellungen -----------------------------------------------------------------------------
-const einst = { ki: 'kostenlos', auto: 'frage', antwort: 'kurz', zuerst: 'laptop', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false, helfer: false, mehr: false };
-let zugang = { openrouter: '', claude: '' };
-const schluessel = () => zugang[MODELLE[einst.ki].dienst];
+const einst = { ki: 'claude-sonnet-5-5', auto: 'frage', antwort: 'kurz', suche: 'bewegung', weile: 0.8, bereich: 'absatz', kamera: '', farbe: null, merken: false, helfer: false, mehr: false };
+let zugang = { claude: '' };                     // nur für die Claude-API, sonst antwortet Claude am Laptop
+const schluessel = () => zugang.claude;
 try {
   Object.assign(einst, JSON.parse(localStorage.getItem('zeigerleser.einst') ?? '{}'));
-  Object.assign(zugang, JSON.parse(localStorage.getItem('zeigerleser.zugang') ?? '{}'));
+  zugang.claude = String(JSON.parse(localStorage.getItem('zeigerleser.zugang') ?? '{}').claude ?? '');
 } catch { /* ohne Speicher */ }
-if (!Object.hasOwn(MODELLE, einst.ki)) einst.ki = 'kostenlos';
+if (!Object.hasOwn(MODELLE, einst.ki)) einst.ki = 'claude-sonnet-5-5';
+delete einst.zuerst;
 function sichere() {
   try {
     localStorage.setItem('zeigerleser.einst', JSON.stringify(einst));
-    if (einst.merken && (zugang.openrouter || zugang.claude)) localStorage.setItem('zeigerleser.zugang', JSON.stringify(zugang));
+    if (einst.merken && zugang.claude) localStorage.setItem('zeigerleser.zugang', JSON.stringify(zugang));
     else localStorage.removeItem('zeigerleser.zugang');
   } catch { /* ohne Speicher */ }
 }
+// Die kostenlose KI gibt es nicht mehr: einen alten OpenRouter-Zugang vom Gerät löschen
+try { if (/openrouter/.test(localStorage.getItem('zeigerleser.zugang') ?? '')) sichere(); } catch { /* ohne Speicher */ }
 
 // --- Zustand -----------------------------------------------------------------------------------
 let rolle = 'start';                 // start | kamera | probe | anzeige | laptop
@@ -463,7 +465,7 @@ async function pruefeHelfer() {
   t.textContent = 'Claude auf diesem Rechner wird gesucht …';
   const da = await helferDa(); if (!einst.helfer) return;
   helfer = da; $('helfer-hilfe').hidden = da;
-  t.textContent = da ? 'Claude auf diesem Rechner ist bereit. Er wird zuerst gefragt, einstellbar unter „Zuerst fragen“.' : 'Claude auf diesem Rechner ist nicht erreichbar.';
+  t.textContent = da ? 'Claude auf diesem Rechner ist bereit und beantwortet die Fragen.' : 'Claude auf diesem Rechner ist nicht erreichbar.';
   meldeHelfer();
 }
 const meldeHelfer = () => { if (handys) handy?.sende({ art: 'helfer', da: helfer }); };
@@ -600,11 +602,11 @@ function vonKamera(d) {
   } else if (d.art === 'zoom') { handyZoom = d.max > d.min ? { min: Number(d.min), max: Number(d.max), jetzt: Number(d.jetzt) } : null; maleHandyZoom();
   } else if (d.art === 'lage') { handyLage = String(d.text); if (amLaptop()) { lage(handyLage); maleSchritte(); } } else if (d.art === 'claude' && helfer) fragFuersHandy(d);
 }
-/** Das Handy bittet um Claude, weil die kostenlose KI ausfällt. */
-async function fragFuersHandy({ nr, bild, text, x, y, frage, antwort, eigene, bisher, aufwand }) {
+/** Das Handy bittet um Claude am Laptop. */
+async function fragFuersHandy({ nr, bild, text, x, y, frage, antwort, eigene, bisher, aufwand, modell }) {
   let zuletzt = 0; const sende = d => handy?.sende({ art: 'claude', nr, ...d });
   try {
-    const a = await frageHelfer({ lesung: { bild: new Uint8Array(bild), text: String(text ?? ''), x, y, frage: String(frage ?? '') }, antwort: Object.hasOwn(ANTWORTEN, antwort) ? antwort : einst.antwort, eigene: String(eigene ?? '').slice(0, 600), bisher: String(bisher ?? ''), aufwand: String(aufwand ?? ''),
+    const a = await frageHelfer({ lesung: { bild: new Uint8Array(bild), text: String(text ?? ''), x, y, frage: String(frage ?? '') }, antwort: Object.hasOwn(ANTWORTEN, antwort) ? antwort : einst.antwort, eigene: String(eigene ?? '').slice(0, 600), bisher: String(bisher ?? ''), modell: modell === 'opus' ? 'opus' : 'sonnet', aufwand: String(aufwand ?? ''),
       beiText: t => { if (performance.now() - zuletzt > 250) { zuletzt = performance.now(); sende({ text: t }); } } });
     sende({ fertig: a.text });
   } catch (e) { console.error(e); sende({ fehler: e instanceof Hinweis ? e.message : 'Claude am Laptop konnte nicht antworten.' }); }
@@ -663,14 +665,14 @@ function male(e) {
 }
 const wartend = new Map(); let wartNr = 0;
 /** Am Handy: Claude am gekoppelten Laptop fragen. */
-const ueberLaptop = ({ lesung: { bild, text, x, y, frage }, antwort, eigene, bisher, aufwand, beiText }) => new Promise((ok, ab) => {
+const ueberLaptop = ({ lesung: { bild, text, x, y, frage }, antwort, eigene, bisher, aufwand, modell, beiText }) => new Promise((ok, ab) => {
   const nr = ++wartNr, ende = (f, w) => { clearTimeout(uhr); wartend.delete(nr); f(w); }, uhr = setTimeout(() => ende(ab, new Hinweis('Claude am Laptop antwortet nicht.')), 105000);
   wartend.set(nr, d => {
     if (d.fehler) ende(ab, new Hinweis(String(d.fehler)));
     else if (d.fertig != null) ende(ok, { text: String(d.fertig), gekuerzt: false, dollar: 0, von: 'Claude am Laptop' });
     else beiText(String(d.text));
   });
-  if (!laptop?.sende({ art: 'claude', nr, bild, text, x, y, frage, antwort, eigene, bisher, aufwand })) ende(ab, new Hinweis('Der Laptop ist gerade nicht verbunden.'));
+  if (!laptop?.sende({ art: 'claude', nr, bild, text, x, y, frage, antwort, eigene, bisher, aufwand, modell })) ende(ab, new Hinweis('Der Laptop ist gerade nicht verbunden.'));
 });
 async function frageKi(e, eigene = '') {
   if (e.denkt) return false;
@@ -679,47 +681,43 @@ async function frageKi(e, eigene = '') {
     e.fehler = ab ? null : 'Das filmende Gerät ist gerade nicht verbunden.'; male(e);
     return ab;
   }
-  if (!kiDa()) { einstellungen(); return false; }
+  if (!kiDa()) {
+    e.fehler = laptop ? 'Claude am Laptop ist nicht eingeschaltet. Starte dort den Claude-Helfer und klick bei „Claude auf diesem Rechner“ auf „Einschalten“.'
+      : 'Für Antworten den Claude-Helfer am Laptop einschalten oder in den Einstellungen einen API-Schlüssel eintragen.';
+    male(e); if (!laptop && rolle !== 'laptop') einstellungen(); return false;
+  }
   if (!eigene) e.gespraech = null;
   const nr = e.nr = (e.nr ?? 0) + 1;
   const vorher = eigene && e.antwort ? `${e.antwort}\n\n${eigene}\n` : '', alt = e.antwort;
   Object.assign(e, { gefragt: true, denkt: true, stand: '', fehler: null, antwort: vorher }); zeige(e);
   try {
-    const beiStand = t => { e.stand = t; zeige(e); }, beiText = t => { e.antwort = vorher + t; zeige(e, true); }, ersatz = helfer || laptopHilft;
-    const amLaptop = aufwand => (helfer ? frageHelfer : ueberLaptop)({ lesung: e, antwort: einst.antwort, eigene, bisher: eigene ? alt ?? '' : '', aufwand, beiText });
-    const offen = (knapp, aufwand) => frage({ schluessel: schluessel(), modell: einst.ki, antwort: einst.antwort, lesung: e, eigene, knapp, aufwand, beiStand, beiText });
-    let a, weg = 'offen';
-    if (ersatz && einst.zuerst === 'laptop' && (!schluessel() || einst.ki === 'kostenlos')) {
-      // Claude am Laptop zuerst: Die kostenlose KI ist oft gedrosselt. Sie springt nur ein, wenn er ausfällt.
+    const beiStand = t => { e.stand = t; zeige(e); }, beiText = t => { e.antwort = vorher + t; zeige(e, true); };
+    const amLaptop = (aufwand, modell) => (helfer ? frageHelfer : ueberLaptop)({ lesung: e, antwort: einst.antwort, eigene, bisher: eigene ? alt ?? '' : '', aufwand, modell, beiText });
+    const perApi = (aufwand, modell = einst.ki) => frage({ schluessel: schluessel(), modell, antwort: einst.antwort, lesung: e, eigene, aufwand, beiText });
+    let a, weg = 'laptop';
+    // Claude am Laptop zuerst, er kostet nichts extra. Mit API-Schlüssel springt die Claude-API ein, wenn er ausfällt.
+    if (helfer || laptopHilft) {
       beiStand('Claude am Laptop prüft …');
-      try { a = await amLaptop(); weg = 'laptop'; } catch (f) {
+      try { a = await amLaptop(); } catch (f) {
         if (!schluessel()) throw f;
-        console.warn(f); beiText(''); beiStand(`${f instanceof Hinweis ? f.message : 'Claude am Laptop antwortet nicht.'} Ich frage die kostenlose KI …`);
+        console.warn(f); beiText(''); beiStand(`${f instanceof Hinweis ? f.message : 'Claude am Laptop antwortet nicht.'} Ich frage die Claude-API …`);
       }
-      a ??= await offen(false);
-    } else {
-      let grund = '';
-      if (schluessel()) try { a = await offen(ersatz); } catch (f) {
-        if (!ersatz) throw f;
-        console.warn(f); grund = f instanceof Hinweis ? `${f.message} ` : '';
-      }
-      if (!a) { beiText(''); beiStand(`${grund}Claude am Laptop prüft …`); a = await amLaptop(); weg = 'laptop'; }
     }
-    // Unsicher („Frage 12: d?“): Claude denkt noch einmal länger nach
-    if (!eigene && einst.antwort === 'kurz' && unsicher(a.text) && (weg === 'laptop' || (schluessel() && MODELLE[einst.ki]?.dienst === 'claude'))) {
-      beiText(''); beiStand('Unsicher. Claude denkt länger darüber nach …'); e.gespraech = null;
-      try { const b = await (weg === 'laptop' ? amLaptop('high') : offen(false, 'high')); a = { ...b, von: `${b.von}, nachgeprüft`, dollar: a.dollar + b.dollar }; } catch (f) { console.warn(f); }
+    if (!a) { a = await perApi(); weg = 'api'; }
+    // Unsicher („Frage 12: d?“): Claude Opus denkt noch einmal gründlicher nach. Nur dann, Opus braucht mehr vom Kontingent.
+    if (!eigene && einst.antwort === 'kurz' && unsicher(a.text)) {
+      beiText(''); beiStand('Unsicher. Claude Opus denkt gründlicher darüber nach …'); e.gespraech = null;
+      try {
+        const b = await (weg === 'laptop' ? amLaptop('high', 'opus') : perApi('high', 'claude-opus-5-5'));
+        a = { ...b, von: weg === 'laptop' ? `${b.von}, nachgeprüft mit Opus` : `${b.von}, nachgeprüft`, dollar: a.dollar + b.dollar };
+      } catch (f) { console.warn(f); }
     }
-    e.runden = 0; e.antwort = vorher + a.text; e.von = a.von; ausgaben += a.dollar;
+    e.antwort = vorher + a.text; e.von = a.von; ausgaben += a.dollar;
     if (!eigene) { const abgleich = gedaechtnis.merke(e.text, a.text, a.von, einst.antwort); if (abgleich) e.von = `${a.von} · ${abgleich}`; }
     if (a.gekuerzt) e.fehler = 'Die Antwort wurde abgeschnitten.';
   } catch (f) {
     console.error(f); e.antwort = alt;
-    e.fehler = f instanceof Hinweis ? f.message : 'Die KI ist gerade nicht erreichbar. Internet prüfen.';
-    if (f.spaeter && (e.runden = (e.runden ?? 0) + 1) < 2) {
-      e.fehler += ` Neuer Versuch in ${f.spaeter / 1000} Sekunden.`;
-      setTimeout(() => { if (e.nr === nr && lesungen.includes(e)) frageKi(e, eigene); }, f.spaeter);
-    }
+    e.fehler = f instanceof Hinweis ? f.message : 'Claude ist gerade nicht erreichbar. Internet prüfen.';
   }
   e.denkt = false; zeige(e);
   return !e.fehler;
@@ -865,35 +863,24 @@ async function werdeAnzeige(kennung, geheim) {
 function setzeBereich(w) { einst.bereich = w; $(`ber-${w}`).checked = true; sichere(); }
 const zeigeWeile = () => { $('weile-wert').textContent = `${Number($('weile').value).toLocaleString('de-DE', { minimumFractionDigits: 1 })} s`; };
 function einstellungen() {
-  $('schluessel').value = zugang.claude; $('merken').checked = einst.merken; $('modell').value = einst.ki; $('auto').value = einst.auto; $('antwort').value = einst.antwort; $('zuerst').value = einst.zuerst;
-  zeigeDienst();
+  $('schluessel').value = zugang.claude; $('merken').checked = einst.merken; $('modell').value = einst.ki; $('auto').value = einst.auto; $('antwort').value = einst.antwort;
   $('suche').value = einst.suche; $('weile').value = einst.weile; zeigeWeile();
   $('kosten').textContent = ausgaben ? `Seit dem Öffnen etwa ${(ausgaben * 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} US-Cent verbraucht (geschätzt).` : '';
   $('d-einst').showModal();
 }
-/** Zeigt zum gewählten Modell die passende Anmeldung. */
-function zeigeDienst() {
-  const { dienst } = MODELLE[$('modell').value], da = !!zugang.openrouter;
-  $('f-openrouter').hidden = dienst !== 'openrouter'; $('f-claude').hidden = dienst !== 'claude';
-  $('b-anmelden').hidden = da; $('b-abmelden').hidden = !da;
-  $('or-stand').textContent = da ? 'Angemeldet.' : 'Noch nicht angemeldet.';
-  if (da && dienst === 'openrouter') restHeute(zugang.openrouter).then(n => { if (n != null && zugang.openrouter) $('or-stand').textContent = `Angemeldet. Heute noch ${n} kostenlose Fragen.`; });
-}
 function zeigeKiLage() {
-  $('ki-lage').firstElementChild.textContent = schluessel() ? `Antworten: ${MODELLE[einst.ki].name}` : 'Für Antworten fehlt noch die KI. Lesen geht auch ohne.';
-  $('b-ki').textContent = schluessel() ? 'Ändern' : 'Einrichten';
+  $('ki-lage').firstElementChild.textContent = schluessel() ? `Antworten: Claude am Laptop über den Helfer, sonst ${MODELLE[einst.ki].name} über die API`
+    : 'Antworten: Claude am Laptop über den Claude-Helfer. Lesen geht auch ohne.';
+  $('b-ki').textContent = 'Einstellungen';
 }
 $('modell').append(...Object.entries(MODELLE).map(([id, m]) => new Option(m.name, id)));
-$('modell').onchange = zeigeDienst;
 $('b-ki').onclick = () => einstellungen();
-$('b-anmelden').onclick = async () => { uebernimm(); location.assign(await anmeldeAdresse()); };
-$('b-abmelden').onclick = () => { zugang.openrouter = ''; sichere(); zeigeDienst(); };
 $('weile').oninput = zeigeWeile;
 $('b-einst').onclick = einstellungen;
 function uebernimm() {
   const alteKamera = einst.kamera, alteSuche = einst.suche;
   zugang.claude = $('schluessel').value.trim();
-  Object.assign(einst, { merken: $('merken').checked, ki: $('modell').value, auto: $('auto').value, antwort: $('antwort').value, zuerst: $('zuerst').value, suche: $('suche').value, weile: Number($('weile').value), kamera: $('kamerawahl').value || (rolle === 'kamera' ? '' : einst.kamera) });
+  Object.assign(einst, { merken: $('merken').checked, ki: $('modell').value, auto: $('auto').value, antwort: $('antwort').value, suche: $('suche').value, weile: Number($('weile').value), kamera: $('kamerawahl').value || (rolle === 'kamera' ? '' : einst.kamera) });
   $('schluessel').value = ''; sichere(); zeigeKiLage();
   farbWahl = rolle === 'kamera' && einst.suche === 'farbe' && (alteSuche !== 'farbe' || !einst.farbe);
   if (farbWahl) melde('Tipp im Kamerabild genau auf den bunten Mauszeiger.', 0);
@@ -955,12 +942,6 @@ function ausLink() {
 }
 addEventListener('hashchange', ausLink);
 setzeBereich(Object.hasOwn(GROESSE, einst.bereich) ? einst.bereich : 'absatz');
-const anmeldung = zurueckVonAnmeldung();          // räumt den Code sofort aus der Adresse
 zeigeKiLage();
 if (!ausLink()) { setzeRolle('start'); zeigeProbe(); }
 schleife();
-anmeldung.then(k => {
-  if (!k) return;
-  zugang.openrouter = k; einst.ki = 'kostenlos'; einst.merken = true; sichere(); zeigeKiLage();
-  melde('Angemeldet. Die kostenlose KI beantwortet jetzt deine Fragen.');
-}).catch(e => melde(e.message, 0));

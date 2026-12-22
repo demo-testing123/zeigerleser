@@ -6,7 +6,7 @@
 <title>Zeigerleser</title>
 <meta name="description" content="Liest mit der Kamera, worauf der Mauszeiger auf einem anderen Bildschirm steht, und beantwortet auf Wunsch Fragen mit einer KI.">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https://openrouter.ai https://api.anthropic.com https://cdn.jsdelivr.net http://127.0.0.1:8779 https://0.peerjs.com wss://0.peerjs.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https://api.anthropic.com https://cdn.jsdelivr.net http://127.0.0.1:8779 https://0.peerjs.com wss://0.peerjs.com data: blob:; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src https://cdn.jsdelivr.net; form-action 'none'; base-uri 'none'">
 <meta name="theme-color" content="#007c7a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="bilder/zeichen.svg" type="image/svg+xml">
@@ -72,7 +72,7 @@
       <label class="haken"><input id="mehr" type="checkbox"><span>Auch Bild und gelesenen Text zeigen</span></label>
       <div class="ersatz">
         <p id="helfer-lage" role="status">Claude auf diesem Rechner, über den Helfer</p><button id="b-helfer">Einschalten</button>
-        <p id="helfer-hilfe" class="klein" hidden>Starte „Claude-Helfer.cmd“ aus dem <a href="https://github.com/demo-testing123/zeigerleser/tree/main/helfer" target="_blank" rel="noopener noreferrer">Ordner helfer</a> (Windows, mit installiertem Claude Code). Fragt der Browser nach dem Zugriff auf diesen Rechner, erlaube ihn. <button id="b-nochmal">Noch einmal suchen</button></p>
+        <p id="helfer-hilfe" class="klein" hidden>Starte den Helfer über die Verknüpfung „Claude-Helfer (Zeigerleser)“ auf dem Desktop oder mit „Claude-Helfer.cmd“ aus dem <a href="https://github.com/demo-testing123/zeigerleser/tree/main/helfer" target="_blank" rel="noopener noreferrer">Ordner helfer</a> (Windows, mit installiertem Claude Code). Die Verknüpfung legt „verknuepfung-anlegen.ps1“ dort an. Fragt der Browser nach dem Zugriff auf diesen Rechner, erlaube ihn. <button id="b-nochmal">Noch einmal suchen</button></p>
       </div>
     </div>
     <div id="leer" hidden><p></p></div>
@@ -97,17 +97,13 @@
   <form method="dialog">
     <h2 id="t-einst">Einstellungen</h2>
     <h3>KI für die Antworten</h3>
-    <label for="modell">Modell</label>
-    <select id="modell"></select>
-    <div id="f-openrouter" class="feld">
-      <p id="or-stand"></p>
-      <div class="reihe"><button type="button" id="b-anmelden" class="haupt">Kostenlos bei OpenRouter anmelden</button><button type="button" id="b-abmelden">Abmelden</button></div>
-      <p class="klein">Kostenlos sind bis zu 50 Fragen am Tag. Die Anbieter kostenloser Modelle dürfen Anfragen unter Umständen speichern und zum Training nutzen. Schick also nichts Privates.</p>
-    </div>
+    <p class="klein">Die Fragen beantwortet Claude am Laptop über den Claude-Helfer, mit deinem Claude-Konto und ohne Zusatzkosten. Ist eine Antwort unsicher, denkt Claude Opus noch einmal nach. Die Claude-API brauchst du nur, wenn kein Helfer läuft.</p>
     <div id="f-claude" class="feld">
-    <label for="schluessel">Claude-API-Schlüssel</label>
+    <label for="schluessel">Claude-API-Schlüssel (freiwillig)</label>
     <input id="schluessel" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
     <p class="klein">Anlegen in der <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">Claude Console</a>. Das läuft getrennt vom claude.ai-Abo und wird nach Verbrauch abgerechnet. Setz dort am besten ein Ausgabenlimit. Der Schlüssel bleibt in diesem Browser und geht nur an Anthropic.</p>
+    <label for="modell">Modell für die Claude-API</label>
+    <select id="modell"></select>
     </div>
     <label class="haken"><input id="merken" type="checkbox"><span>Zugang auf diesem Gerät merken</span></label>
     <label for="auto">Von selbst fragen</label>
@@ -120,11 +116,6 @@
     <select id="antwort">
       <option value="kurz">Je Frage nur Frage und Buchstabe, etwa „Frage 3: b“</option>
       <option value="lang">Je Frage mit kurzer Begründung</option>
-    </select>
-    <label for="zuerst">Zuerst fragen</label>
-    <select id="zuerst">
-      <option value="laptop">Claude am Laptop, wenn der Helfer läuft, sonst die kostenlose KI</option>
-      <option value="kostenlos">Die kostenlose KI, Claude am Laptop nur als Ersatz</option>
     </select>
     <p class="klein" id="kosten"></p>
 
