@@ -2,6 +2,8 @@
 // Ecken sind immer [oben links, oben rechts, unten rechts, unten links], 0..1 im Kamerabild.
 
 export const VOLLBILD = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+/** Dieselben Ecken, um k Viertel weitergezählt: für ein Handy, das den Bildschirm quer oder kopfüber sieht. */
+export const drehe = (e, k = 0) => [0, 1, 2, 3].map(i => e[(i + k) % 4]);
 
 export function leinwand(b, h) {
   const c = document.createElement('canvas');
@@ -356,7 +358,38 @@ export const MARKEN = { a: .1, b: .15, s: .22 };
  * die Ecken des ganzen Bildschirms aus. Jede Gerade durch die Mitte einer Marke zeigt die Folge
  * 1:1:3:1:1, auch bei schrägem Blick.
  */
-export function findeMarken(quelle, qb, qh, maxKante = 1280) {
+/**
+ * Welche Marke ist oben links? Die vier Marken sehen gleich aus. Die drei Muster des QR-Codes dazwischen stehen aber
+ * oben links, oben rechts und unten links. Daran erkennt man ein Handy, das den Bildschirm quer oder kopfüber filmt.
+ * klein: kleine Muster im Bild, best: die vier Marken in der Reihenfolge des Kamerabilds. Gibt 0 bis 3 zurück, sonst null.
+ */
+function qrDrehung(klein, best, b, h) {
+  const um = umkehr(matrix(best.map(q => ({ x: q.x / b, y: q.y / h }))));
+  const pkt = klein.map(q => punkt(um, q.x / b, q.y / h)).filter(p => p.x > .12 && p.x < .88 && p.y > .12 && p.y < .88).slice(0, 14);
+  if (pkt.length < 3) return null;
+  const { a, b: c } = MARKEN, breit = (1 - 2 * a) * 16 / 9, hoch = 1 - 2 * c;     // Abstand der Marken in Bildschirmhöhen
+  let rechts = null, wert = Infinity;
+  for (const [su, sv] of [[breit, hoch], [hoch, breit]]) {                        // aufrecht oder quer
+    const p = pkt.map(q => ({ x: q.x * su, y: q.y * sv }));
+    for (let i = 0; i < p.length; i++) for (let j = i + 1; j < p.length; j++) for (let k = j + 1; k < p.length; k++) {
+      for (const [e, f, g] of [[p[i], p[j], p[k]], [p[j], p[i], p[k]], [p[k], p[i], p[j]]]) {
+        const v1 = { x: f.x - e.x, y: f.y - e.y }, v2 = { x: g.x - e.x, y: g.y - e.y }, l1 = Math.hypot(v1.x, v1.y), l2 = Math.hypot(v2.x, v2.y);
+        if (!l1 || !l2 || (l1 + l2) / 2 < .1 || (l1 + l2) / 2 > .7) continue;
+        const ungleich = Math.abs(Math.log(l1 / l2)), schief = Math.abs(v1.x * v2.x + v1.y * v2.y) / (l1 * l2);
+        if (ungleich > .35 || schief > .25 || ungleich + schief >= wert) continue;
+        wert = ungleich + schief; rechts = v1.x * v2.y - v1.y * v2.x > 0 ? v1 : v2;   // im Uhrzeigersinn: oben rechts vor unten links
+      }
+    }
+  }
+  if (!rechts) return null;
+  return Math.abs(rechts.x) > Math.abs(rechts.y) ? (rechts.x > 0 ? 0 : 2) : (rechts.y > 0 ? 1 : 3);
+}
+
+/**
+ * Sucht die vier Marken. drehung: wie das Handy zuletzt gehalten wurde (siehe drehe), gilt, wenn kein QR-Code zu sehen ist.
+ * Das Ergebnis trägt .drehung und .ausQr (ob die Drehung diesmal am QR-Code erkannt wurde).
+ */
+export function findeMarken(quelle, qb, qh, maxKante = 1280, drehung = 0) {
   const f = Math.min(1, maxKante / Math.max(qb, qh)), b = Math.round(qb * f), h = Math.round(qh * f);
   const x = stift(leinwand(b, h)); x.imageSmoothingQuality = 'high'; x.drawImage(quelle, 0, 0, b, h);
   const d = x.getImageData(0, 0, b, h).data, sum = new Uint32Array((b + 1) * (h + 1)), g = new Uint8Array(b * h);
@@ -419,6 +452,8 @@ export function findeMarken(quelle, qb, qh, maxKante = 1280) {
     if (fl > wert) { wert = fl; best = e; }
   }
   if (wert < b * h * .015) return null;
+  const qr = qrDrehung(funde.filter(q => q.n >= 2 && q.hoch <= gross * .38), best, b, h), k = qr ?? drehung;
+  best = drehe(best, k);
   const m = matrix(best.map(q => ({ x: q.x / b, y: q.y / h }))), { a, b: c, s } = MARKEN;
   const u = a / (1 - 2 * a), v = c / (1 - 2 * c), halb = s / 2 / (1 - 2 * c);
   // Passt die Größe der Marken zu ihrem Abstand? Buchstaben können zufällig dasselbe Muster zeigen, sind dafür aber viel zu klein.
@@ -426,5 +461,5 @@ export function findeMarken(quelle, qb, qh, maxKante = 1280) {
     const o = punkt(m, x, y - halb), z = punkt(m, x, y + halb), soll = Math.hypot((o.x - z.x) * b, (o.y - z.y) * h);
     if (!(best[i].hoch > soll / 1.7 && best[i].hoch < soll * 1.7)) return null;
   }
-  return [punkt(m, -u, -v), punkt(m, 1 + u, -v), punkt(m, 1 + u, 1 + v), punkt(m, -u, 1 + v)];
+  return Object.assign([punkt(m, -u, -v), punkt(m, 1 + u, -v), punkt(m, 1 + u, 1 + v), punkt(m, -u, 1 + v)], { drehung: k, ausQr: qr != null });
 }

@@ -24,16 +24,18 @@ export const MODELLE = {
 export const ANTWORTEN = {
   kurz: `Beantworte jede Frage im Ausschnitt, jede Frage in einer eigenen Zeile, in der Reihenfolge wie auf dem Bildschirm. Nenne zuerst die Frage, dann nach einem Doppelpunkt die Antwort. Hat die Frage eine Nummer, nimm die, etwa „Frage 3: b“. Sonst nimm zwei bis vier Wörter aus der Frage, etwa „Planet nächster Sonne: b“.
 Bei einer Auswahlfrage steht hinter dem Doppelpunkt nur der Buchstabe oder die Nummer der richtigen Antwort, bei mehreren richtigen etwa „Frage 3: a, c“. Schreib keine Begründung und nicht den Wortlaut der Antwort dazu. Bei einer anderen Frage oder Aufgabe steht dort nur das Ergebnis, höchstens ein kurzer Satz.
+Bei Auswahlfragen sind oft mehrere Antworten richtig, vor allem bei eckigen Kästchen. Prüf jede Antwortmöglichkeit einzeln und nenne alle richtigen. Genau eine ist nur richtig, wenn runde Knöpfe davorstehen oder die Frage es sagt. Achte auf Wörter wie „nicht“, „kein“ oder „unabhängig“ in der Frage.
 Fragen, die am Rand abgeschnitten sind, lässt du weg, außer der am Mauszeiger.
 Steht keine Frage da, sag in einem Satz, worum es geht.
 Bist du dir nicht sicher, setz ein Fragezeichen dahinter, etwa „Frage 3: b?“. Ist bei einer Frage Entscheidendes unscharf oder abgeschnitten, schreib dort „?“ und in wenigen Worten, was fehlt.
 Stellt man dir danach eine eigene Frage dazu, antworte darauf normal und knapp.`,
   lang: `Beantworte jede Frage oder Aufgabe im Ausschnitt, in der Reihenfolge wie auf dem Bildschirm. Beginne jede in einer neuen Zeile mit der Nummer der Frage, etwa „Frage 3:“, oder, wenn sie keine hat, mit zwei bis vier Wörtern aus der Frage. Dann folgt die Antwort in einem Satz, bei Auswahlmöglichkeiten mit Buchstabe und Wortlaut, danach höchstens zwei kurze Sätze Begründung. Fragen, die am Rand abgeschnitten sind, lässt du weg, außer der am Mauszeiger.
+Bei Auswahlfragen sind oft mehrere Antworten richtig, vor allem bei eckigen Kästchen. Prüf jede Antwortmöglichkeit einzeln und nenne alle richtigen. Genau eine ist nur richtig, wenn runde Knöpfe davorstehen oder die Frage es sagt. Achte auf Wörter wie „nicht“, „kein“ oder „unabhängig“ in der Frage.
 Steht keine Frage da, sag in ein bis zwei Sätzen, worum es geht.
 Ist etwas Entscheidendes unscharf oder abgeschnitten, sag genau, was fehlt, statt zu raten. Wenn du dir bei der Antwort nicht sicher bist, sag das.`
 };
 const rolle = (antwort = 'kurz') => `Du hilfst jemandem, der mit einer Kamera einen anderen Bildschirm filmt und deine Antwort auf dem Handy liest.
-Du bekommst einen Ausschnitt rund um den Mauszeiger als Foto und dazu den Text, den eine einfache Texterkennung gelesen hat. Das Foto ist maßgeblich, der erkannte Text kann Fehler enthalten.
+Du bekommst einen Ausschnitt rund um den Mauszeiger als Foto und dazu den Text, den eine einfache Texterkennung gelesen hat. Das Foto ist maßgeblich, der erkannte Text kann Fehler enthalten. Das Foto kann schräg, gedreht oder etwas unscharf sein.
 
 ${ANTWORTEN[antwort] ?? ANTWORTEN.kurz}
 Antworte in der Sprache des Ausschnitts, als reinen Text ohne Markdown.`;
@@ -168,7 +170,7 @@ async function frageClaude({ schluessel, modell, lesung, verlauf, antwort, eigen
     { type: 'text', text: auftrag(lesung, eigene) },
   ];
   const messages = [...verlauf, { role: 'user', content: inhalt }];
-  const anfrage = { model: modell, max_tokens: 16000, system: rolle(antwort), output_config: { effort: 'low' }, messages };
+  const anfrage = { model: modell, max_tokens: 16000, system: rolle(antwort), output_config: { effort: 'medium' }, messages };
   try {
     const strom = wahl.ausweich
       ? client.beta.messages.stream({ ...anfrage, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal })

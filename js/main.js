@@ -32,7 +32,7 @@ function sichere() {
 // --- Zustand -----------------------------------------------------------------------------------
 let rolle = 'start';                 // start | kamera | probe | anzeige | laptop
 let quelle = null;                   // { el, b, h }
-let ecken = B.VOLLBILD, finder = null, finderArt = '', letzte = null;
+let ecken = B.VOLLBILD, finder = null, finderArt = '', letzte = null, drehung = 0;      // drehung: Handy quer oder kopfüber, erkannt am QR-Code
 let gelesen = true, eckModus = false, farbWahl = false, leitung = null, gaeste = 0, ausgaben = 0;
 let eingerichtet = false, bekannteForm = null;
 let laptop = null, aus = null, drin = false;                    // am Handy: Leitung zum Laptop, dessen Analysefenster und ob die Maus darin ist
@@ -134,7 +134,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && ro
 
 function sucheEcken(vonSelbst = false) {
   const e = B.findeBildschirm(quelle.el, quelle.b, quelle.h);
-  if (e) { ecken = e; finder = null; eingerichtet = true; melde('Bildschirm gefunden. Beweg jetzt kurz die Maus.'); return; }
+  if (e) { ecken = B.drehe(e, drehung); finder = null; eingerichtet = true; melde('Bildschirm gefunden. Beweg jetzt kurz die Maus.'); return; }
   melde('Bildschirm nicht sicher erkannt. Öffne diese Seite am Laptop und wähle „Es soll gelesen werden“, oder zieh die Ecken von Hand.', 9000);
   if (vonSelbst) { ecken = [{ x: .1, y: .1 }, { x: .9, y: .1 }, { x: .9, y: .9 }, { x: .1, y: .9 }]; eckenAn(true); }
 }
@@ -220,8 +220,9 @@ function pruefeMarken(t) {
   if (!(offen || seiteNeu) || t - markenSuche < 900 || letzte?.zustand === 'bewegt' || letzte?.zustand === 'wechsel') return;
   if (kamera?.stelltEin(t)) return;
   markenSuche = t; seiteNeu = false;
-  const neu = B.findeMarken(quelle.el, quelle.b, quelle.h);
+  const neu = B.findeMarken(quelle.el, quelle.b, quelle.h, undefined, drehung);
   if (!neu) { verdacht = null; kamera?.verfehlt(t); return; }
+  if (neu.ausQr && neu.drehung !== drehung) { drehung = neu.drehung; seiteNeu = true; }
   if (!offen) {                                                                 // mitten im Betrieb: erst glauben, wenn sie zweimal an derselben Stelle stehen
     const erst = verdacht; verdacht = neu; seiteNeu = true;
     if (!erst || weitester(erst, neu) > .02) return;

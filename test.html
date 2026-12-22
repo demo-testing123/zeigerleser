@@ -160,6 +160,27 @@ await pause();
     pruefe('… Seitenverhältnis und Winkel stimmen', g && Math.abs(Math.log(g.form / form)) < .13 && Math.abs(g.winkel - wahr.winkel) < 6, g ? `${g.form.toFixed(2)} statt 1.60, ${g.winkel.toFixed(0)}°` : '');
     await pause();
   }
+  // Handy quer oder kopfüber: Die Marken sehen gleich aus, die Richtung kommt vom QR-Code
+  for (const [k, name, dreh] of [[1, 'quer, nach rechts gedreht', p => ({ x: 1 - p.y, y: p.x })], [3, 'quer, nach links gedreht', p => ({ x: p.y, y: 1 - p.x })], [2, 'kopfüber', p => ({ x: 1 - p.x, y: 1 - p.y })]]) {
+    const quer = k !== 2, qb = quer ? 1080 : 1920, qh = quer ? 1920 : 1080;
+    const wahr = schraegeEcken({ winkel: 25, hoch: -20, form, qb: 1920, qh: 1080 }), ecken = wahr.ecken.map(dreh), film = new Film(ecken, qb, qh, 1600, 1000);
+    zeichneMarkenseite(x, 1600, 1000);
+    const bild = film.nimm(s, { rauschen: 5, unschaerfe: .7 }), e = B.findeMarken(bild, qb, qh);
+    const weg = e && Math.max(...e.map((p, i) => Math.hypot((p.x - ecken[i].x) * qb, (p.y - ecken[i].y) * qh))) / Math.max(qb, qh);
+    pruefe(`Handy ${name}: oben links ist oben links`, e && e.ausQr && weg < .006, e ? `Drehung ${e.drehung}, ${(weg * 100).toFixed(2)} % daneben` : 'nicht gefunden');
+    await pause();
+  }
+  { // ohne QR-Code gilt die zuletzt erkannte Drehung
+    const dreh = p => ({ x: 1 - p.y, y: p.x }), wahr = schraegeEcken({ winkel: 20, hoch: -15, form }), ecken = wahr.ecken.map(dreh), film = new Film(ecken, 1080, 1920, 1600, 1000);
+    zeichneMarkenseite(x, 1600, 1000); x.fillStyle = '#fff'; x.fillRect(1600 * .3, 1000 * .28, 1600 * .4, 1000 * .4);
+    const e = B.findeMarken(film.nimm(s, { rauschen: 5 }), 1080, 1920, undefined, 1);
+    const weg = e && Math.max(...e.map((p, i) => Math.hypot((p.x - ecken[i].x) * 1080, (p.y - ecken[i].y) * 1920))) / 1920;
+    pruefe('… ohne QR-Code gilt die zuletzt erkannte Drehung', e && !e.ausQr && e.drehung === 1 && weg < .006, e ? `${(weg * 100).toFixed(2)} % daneben` : 'nicht gefunden');
+    const auf = schraegeEcken({ winkel: 20, hoch: -15, form }), film2 = new Film(auf.ecken, 1920, 1080, 1600, 1000);
+    zeichneMarkenseite(x, 1600, 1000); const e2 = B.findeMarken(film2.nimm(s, { rauschen: 5 }), 1920, 1080, undefined, 1);
+    pruefe('… und ein aufrecht gehaltenes Handy wird wieder erkannt', e2 && e2.ausQr && e2.drehung === 0, e2 ? `Drehung ${e2.drehung}` : 'nicht gefunden');
+    await pause();
+  }
   const wahr = schraegeEcken({ winkel: 50, hoch: 10, form }), film = new Film(wahr.ecken, 1920, 1080, 1600, 1000);
   zeichneMarkenseite(x, 1600, 1000, { ohne: 2 });
   pruefe('Verdeckte Marke: nichts melden statt falscher Ecken', !B.findeMarken(film.nimm(s, { rauschen: 5 }), 1920, 1080));
@@ -260,7 +281,7 @@ try {
 // --- Kurze Antwort: nur der Buchstabe
 { const rollen = [];
   for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { rollen.push(JSON.parse(o.body).rolle); return new Response('{"fertig":"b"}\n'); } });
-  pruefe('Antwort der KI: voreingestellt je Frage nur Frage und Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /Beantworte jede Frage im Ausschnitt/.test(rollen[0]) && /„Frage 3: b“/.test(rollen[0]) && /jede in einer neuen Zeile/.test(rollen[1])); }
+  pruefe('Antwort der KI: voreingestellt je Frage nur Frage und Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /Beantworte jede Frage im Ausschnitt/.test(rollen[0]) && /„Frage 3: b“/.test(rollen[0]) && /jede in einer neuen Zeile/.test(rollen[1]) && rollen.every(r => /mehrere Antworten richtig/.test(r))); }
 // --- Unlesbar: Dann liest die KI das Foto
 pruefe('Nichts oder unsicher erkannt: Die KI bekommt das Bild trotzdem und soll es selbst lesen', unlesbar({ text: '', guete: 0 }) && unlesbar({ text: 'Wle vlele Belne', guete: 61 }) && !unlesbar({ text: 'Wie viele Beine?', guete: 92 }) && !unlesbar({ text: null, guete: 0 })
   && /selbst aus dem Foto/.test(auftrag({ text: '', guete: 0 })) && !/selbst aus dem Foto/.test(auftrag({ text: 'Wie viele Beine hat eine Spinne?', guete: 95 })));
@@ -320,7 +341,7 @@ try {
   const a = await frage({ schluessel: 'platzhalter', modell: 'claude-opus-5-5', lesung, beiText: t => zwischen.push(t), abruf });
   const r = rufe[0];
   pruefe('Claude: Antwort kommt stückweise an', a.text === 'b) Merkur' && zwischen[0] === 'b) ' && zwischen.length === 2);
-  pruefe('Claude: Bild vor Text, niedriger Aufwand, Ausweichmodell', r.url.startsWith('https://api.anthropic.com/v1/messages') && r.leib.messages[0].content.map(c => c.type).join() === 'image,text' && r.leib.output_config.effort === 'low' && r.leib.fallbacks === 'default' && r.kopf.get('anthropic-beta')?.includes('server-side-fallback'));
+  pruefe('Claude: Bild vor Text, mittlerer Aufwand, Ausweichmodell', r.url.startsWith('https://api.anthropic.com/v1/messages') && r.leib.messages[0].content.map(c => c.type).join() === 'image,text' && r.leib.output_config.effort === 'medium' && r.leib.fallbacks === 'default' && r.kopf.get('anthropic-beta')?.includes('server-side-fallback'));
   pruefe('Claude: Kosten werden geschätzt', Math.abs(a.dollar - .008) < 1e-9, `${a.dollar} $`);
   await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung, eigene: 'Und warum?', abruf });
   const z = rufe[1].leib;
