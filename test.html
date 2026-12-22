@@ -8,7 +8,7 @@ import { Zeigerfrei } from './js/zeigerfrei.js';
 import { Schaerfste } from './js/scharf.js';
 import { Kamera, zoomZiel } from './js/kamera.js';
 import { verteileFelder } from './js/zeilen.js';
-import { lies, liesEntschaerft, bereite, frageBei, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, unlesbar, SCHRIFTPROBE } from './js/lesen.js';
+import { lies, liesEntschaerft, bereite, frageBei, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, unlesbar, gleicheLesung, SCHRIFTPROBE } from './js/lesen.js';
 import { frage, frageHelfer, auftrag, unsicher, ANTWORTEN, STUFEN } from './js/ki.js';
 import { Gedaechtnis, antwortZeilen } from './js/gedaechtnis.js';
 import { zuUnscharf } from './js/scharf.js';
@@ -303,6 +303,10 @@ try {
   pruefe('… die Auswertungsseite wird mit den Antworten verglichen', ab === 'Abgleich mit den Lösungen: 1 von 2 richtig' && g.suche(seite)?.antwort === 'Frage 4: b (Lösung)\nFrage 5: a, b, c (Lösung)', `${ab} / ${g.suche(seite)?.antwort}`);
   pruefe('… danach gilt die Lösung, keine neue Vermutung', !g.merke(seite, 'Frage 4: c', 'Claude am Laptop') && g.suche(seite)?.antwort.startsWith('Frage 4: b (Lösung)'));
   pruefe('… Haken, „angekreuzt“ und offene Fragen stören nicht', antwortZeilen('Frage 14: b, c ✓\nFrage 8: a, d (angekreuzt: a)\nFrage 6: ?, abgeschnitten\nworum es geht').map(z => `${z.nr}=${z.antwort}`).join('|') === '14=b, c|8=a, d');
+  { const T = 'Welcher Planet ist der Sonne am nächsten?\na) Venus b) Merkur c) Mars\nWie viele Beine hat eine Spinne?\na) sechs b) acht c) zehn', planet = 'Welcher Planet ist der Sonne am nächsten?', spinne = 'Wie viele Beine hat eine Spinne?';
+    const x = { text: T, frage: planet, guete: 95 }, fast = T + '\nSeite 2';
+    pruefe('Frühere Antwort nur bei derselben Frage an der Maus', gleicheLesung(x, { text: fast, frage: planet, guete: 95 }) && !gleicheLesung(x, { text: fast, frage: spinne, guete: 95 })
+      && !gleicheLesung(x, { text: fast, frage: '', guete: 95 }) && gleicheLesung(x, { text: T, frage: '', guete: 95 }) && !gleicheLesung({ text: '1 1', frage: '', guete: 95 }, { text: '1 1', frage: '', guete: 95 })); }
   pruefe('Unscharf: nur wenn viel unschärfer als gut Gelesenes', zuUnscharf(30, [100, 90, 110, 95]) && !zuUnscharf(60, [100, 90, 110, 95]) && !zuUnscharf(1, [100, 90]));
 }
 // --- Unlesbar: Dann liest die KI das Foto
@@ -311,7 +315,7 @@ pruefe('Nichts oder unsicher erkannt: Die KI bekommt das Bild trotzdem und soll 
 // --- Welche Frage ist gemeint?
 {
   const z = (text, y, h = .07) => ({ text, y, h }), seite = [z('Frage 1', .1), z('Welcher Planet ist der Sonne am nächsten?', .2), z('a) Venus b) Merkur c) Mars', .3), z('Frage 2', .55), z('Wie viele Beine hat eine Spinne?', .65), z('a) sechs b) acht c) zehn', .75)];
-  pruefe('Gemeint ist die Frage, bei der die Maus steht', /Planet/.test(frageBei(seite, .2)) && /Planet/.test(frageBei(seite, .33)) && /Spinne/.test(frageBei(seite, .62)) && /Spinne/.test(frageBei(seite, .9)) && /Planet/.test(frageBei(seite, .02)) && frageBei(seite, null) === '' && frageBei([seite[2]], .3) === '');
+  pruefe('Gemeint ist die Frage, bei der die Maus steht', /Planet/.test(frageBei(seite, .2)) && /Planet/.test(frageBei(seite, .33)) && /Spinne/.test(frageBei(seite, .62)) && /Spinne/.test(frageBei(seite, .57)) && /Planet/.test(frageBei(seite, .45)) && /Spinne/.test(frageBei(seite, .9)) && /Planet/.test(frageBei(seite, .02)) && frageBei(seite, null) === '' && frageBei([seite[2]], .3) === '');
   pruefe('… umbrochene Fragen bleiben ganz', frageBei([z('Geschichte', .1), z('In welchem Jahr fiel die Berliner Mauer, und welche', .2), z('Folgen hatte das für die Bürger der DDR?', .3)], .3) === 'In welchem Jahr fiel die Berliner Mauer, und welche Folgen hatte das für die Bürger der DDR?', frageBei([z('Geschichte', .1), z('In welchem Jahr fiel die Berliner Mauer, und welche', .2), z('Folgen hatte das für die Bürger der DDR?', .3)], .3));
 }
 // --- Zoom

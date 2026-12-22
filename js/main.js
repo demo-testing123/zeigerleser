@@ -1,6 +1,6 @@
 import * as B from './bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './zeiger.js';
-import { bereite, lies, liesEntschaerft, enthaeltFrage, frageBei, fragezeilen, aehnlich, unlesbar, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
+import { bereite, lies, liesEntschaerft, enthaeltFrage, frageBei, fragezeilen, aehnlich, unlesbar, gleicheLesung, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
 import { frage, frageHelfer, helferDa, auftrag, unsicher, MODELLE, ANTWORTEN, Hinweis } from './ki.js';
 import { Gedaechtnis } from './gedaechtnis.js';
 import { anmeldeAdresse, zurueckVonAnmeldung, restHeute } from './anmelden.js';
@@ -629,8 +629,7 @@ function empfange(l, fern = false, nurZeigen = false) {
     if (e.unscharf && !e.hand) { e.fehler = 'Zu unscharf zum Lesen. Halt das Handy ruhig, gleich wird noch einmal gelesen. Oder tipp auf „Fragen“.'; zeige(e); return; }
     const gemerkt = !e.hand && gedaechtnis.suche(e.text, einst.antwort);       // dieselben nummerierten Fragen schon beantwortet
     if (gemerkt) { Object.assign(e, { antwort: gemerkt.antwort, von: `${gemerkt.von} · gemerkt`, gefragt: true, gespraech: null }); zeige(e); return; }
-    const bekannt = !e.hand && !unlesbar(e) && lesungen.find(x => x !== e && x.antwort && !x.denkt && !x.fehler && x.text?.length >= 25 && !unlesbar(x) && aehnlich(x.text, e.text) > .8
-      && (!x.frage || !e.frage || aehnlich(x.frage, e.frage) > .95));          // zwei Fragen nah beieinander: gleicher Ausschnitt, andere Antwort
+    const bekannt = !e.hand && lesungen.find(x => x !== e && x.antwort && !x.denkt && !x.fehler && gleicheLesung(x, e));
     if (bekannt) { Object.assign(e, { antwort: bekannt.antwort, gespraech: bekannt.gespraech, von: bekannt.von, gefragt: true }); zeige(e); } else frageKi(e);
   }
 }

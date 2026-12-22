@@ -103,7 +103,9 @@ export const enthaeltFrage = text => text.split('\n').some(istFrage);
 export function frageBei(zeilen, y) {
   const fragen = zeilen.map((z, i) => ({ ...z, i })).filter(z => istFrage(z.text));
   if (!fragen.length || (y == null && fragen.length > 1)) return '';
-  const f = fragen.filter(z => z.y - z.h * .6 <= y).at(-1) ?? fragen[0];
+  // Zeiger auf oder knapp über einer Frage: diese. Sonst die letzte Frage darüber, denn der Zeiger steht dann bei ihren Antworten.
+  const nah = fragen.filter(z => y >= z.y - z.h * 1.4 && y <= z.y + z.h * .8).sort((a, b) => Math.abs(a.y - y) - Math.abs(b.y - y))[0];
+  const f = nah ?? fragen.filter(z => z.y - z.h * .6 <= y).at(-1) ?? fragen[0];
   // Umbrochene Frage: die Zeile darüber gehört dazu, wenn sie dicht darüber steht, nicht abgeschlossen ist und wie ein Satz aussieht
   const vor = zeilen[f.i - 1], dazu = vor && f.y - vor.y < f.h * 2 && !/[.?!:)]\s*$/.test(vor.text) && vor.text.split(/\s+/).length > 3;
   const nach = zeilen[f.i + 1], weiter = !/[.?!]\s*$/.test(f.text) && nach && nach.y - f.y < f.h * 2 && /\?\s*$/.test(nach.text);
@@ -131,6 +133,13 @@ export const SCHRIFTPROBE = {
 const NICHTS = 99;
 /** Gelesen, aber nichts oder nur unsicher erkannt: Dann soll die KI das Bild selbst lesen. */
 export const unlesbar = ({ text, guete }) => text != null && (!text.trim() || guete < 75);
+/** Darf die Antwort einer früheren Lesung übernommen werden? Nur bei fast gleichem Text und derselben Frage an der Maus.
+ *  Ohne erkannte Frage an der Maus (Zeiger gerade nicht gefunden) nur bei praktisch gleichem Ausschnitt. */
+export function gleicheLesung(x, e) {
+  if (!x.text || x.text.length < 25 || unlesbar(x) || unlesbar(e)) return false;
+  const t = aehnlich(x.text, e.text);
+  return x.frage && e.frage ? t > .8 && aehnlich(x.frage, e.frage) > .95 : t > .97;
+}
 /** Kleinste Schriftgröße, die im gelesenen Text wiederzufinden ist (99 = keine). */
 export function kleinsteSchrift(text, worte) {
   const gelesen = text.toLowerCase().match(/\p{L}{4,}/gu) ?? [];
