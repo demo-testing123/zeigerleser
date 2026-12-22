@@ -143,24 +143,50 @@ function sucheEcken(vonSelbst = false) {
   if (vonSelbst) { ecken = [{ x: .1, y: .1 }, { x: .9, y: .1 }, { x: .9, y: .9 }, { x: .1, y: .9 }]; eckenAn(true); }
 }
 
-/** Nicht eingerichtet: Das ganze Kamerabild gilt als Bildschirm. Liegt das Handy quer und das Kamerabild hochkant, steht
- *  die Schrift darin quer, und die Texterkennung liest nichts. Dann alle vier Richtungen probieren und die beste nehmen. */
+/** Nicht eingerichtet: Das ganze Kamerabild gilt als Bildschirm. Liegt das Handy quer und ist das Kamerabild hochkant
+ *  (Drehsperre), steht die Schrift darin quer: Texterkennung und Zeigersuche finden nichts. Dann das Bild aufrichten.
+ *  Nur wenn die Form nicht passt (hochkant statt quer); ein quer liegendes Bild wird nie gedreht. Die beste Richtung
+ *  muss klar besser lesbar sein, auch in einer zweiten Aufnahme. */
 const VOLL = [0, 1, 2, 3].map(k => B.drehe(B.VOLLBILD, k));
-let richtungZeit = -1e9;
-async function richteNachSchrift() {
-  const jetzt = VOLL.findIndex(e => e.every((p, i) => p.x === ecken[i].x && p.y === ecken[i].y));
-  if (eingerichtet || eckModus || performance.now() - richtungZeit < 15000) return false;
-  richtungZeit = performance.now();
-  const wert = [];
-  for (const e of VOLL) {
-    const r = await lies(B.entzerre(quelle.el, quelle.b, quelle.h, e, { u0: 0, v0: 0, u1: 1, v1: 1 }, 1800, B.schaetze(e, quelle.b, quelle.h).form), true);
-    wert.push((r.text.match(/\p{L}/gu) ?? []).length * Math.max(0, r.guete) / 100);      // gelesene Buchstaben, gewichtet mit der Sicherheit
-  }
-  const k = wert.indexOf(Math.max(...wert));
-  if (k === jetzt || wert[k] < 8 || wert[k] < (wert[jetzt] ?? 0) * 1.5 + 4) return false;
-  ecken = VOLL[k]; finder = null; letzteSignatur = null;
-  melde('Das Kamerabild lag quer zur Schrift, jetzt ist es aufgerichtet. Zuverlässiger wird es, wenn das Handy die vier Marken sieht: am Laptop „Neu ausrichten“.', 9000);
-  return true;
+const vollIndex = () => VOLL.findIndex(e => e.every((p, i) => Math.abs(p.x - ecken[i].x) < 1e-9 && Math.abs(p.y - ecken[i].y) < 1e-9));
+const querBei = k => B.schaetze(VOLL[k], quelle.b, quelle.h).form > 1;
+let richtungZeit = -1e9, richtungLaeuft = false, richtung = { fuer: '', fertig: -1, versuche: 0 };
+const sollQuer = () => (bekannteForm ?? 16 / 9) > 1;
+function richtungStand() {
+  const fuer = `${quelle.b}x${quelle.h}`;
+  if (richtung.fuer !== fuer) richtung = { fuer, fertig: -1, versuche: 0 };
+  return richtung;
+}
+/** Solange die Richtung noch geprüft wird, nicht lesen: Sonst gingen quer liegende Ausschnitte an Claude. */
+function richtungOffen() {
+  if (eingerichtet || eckModus || !quelle) return false;
+  const j = vollIndex(), r = richtungStand();
+  return j >= 0 && querBei(j) !== sollQuer() && r.fertig !== j && r.versuche < 6;    // nach sechs vergeblichen Versuchen trotzdem lesen
+}
+async function pruefeRichtung(t) {
+  if (richtungLaeuft || t - richtungZeit < 4000 || !richtungOffen()) return;
+  const jetzt = vollIndex(), soll = sollQuer(), stand = richtungStand();
+  richtungZeit = t; richtungLaeuft = true;
+  try {
+    const kandidaten = [0, 1, 2, 3].filter(i => querBei(i) === soll);              // zwei Richtungen, 180° auseinander
+    const messe = async () => {
+      const w = {};
+      for (const i of [jetzt, ...kandidaten]) {
+        const e = VOLL[i], r = await lies(B.entzerre(quelle.el, quelle.b, quelle.h, e, { u0: 0, v0: 0, u1: 1, v1: 1 }, 1800, B.schaetze(e, quelle.b, quelle.h).form), true);
+        w[i] = (r.text.match(/\p{L}/gu) ?? []).length * Math.max(0, r.guete) / 100;      // gelesene Buchstaben, gewichtet mit der Sicherheit
+      }
+      const [k, anders] = [...kandidaten].sort((i, j) => w[j] - w[i]);
+      if (w[k] >= 6 && w[k] >= w[anders] * 2 + 2 && w[k] >= w[jetzt] * 1.5 + 4) return k;
+      return w[jetzt] >= 8 && w[jetzt] >= w[k] ? jetzt : -1;                       // so wie es ist, liest es sich am besten
+    };
+    const k = await messe(), k2 = k < 0 ? k : await messe();
+    if (eingerichtet || vollIndex() !== jetzt) return;
+    if (k < 0 || k2 !== k) { stand.versuche++; return; }
+    stand.fertig = k;
+    if (k === jetzt) return;
+    ecken = VOLL[k]; finder = null; letzte = null; letzteSignatur = null; zeigerfrei.vergiss(); scharf.vergiss(); wirfVorab();
+    melde('Das Kamerabild lag quer zur Schrift, jetzt ist es aufgerichtet. Zuverlässiger wird es, wenn das Handy die vier Marken sieht: am Laptop „Neu ausrichten“.', 9000);
+  } catch (f) { console.warn('Ausrichtung nach der Schrift:', f); } finally { richtungLaeuft = false; }
 }
 /** Dem Laptop sagen, ob das Handy auf dessen Bildschirm ausgerichtet ist. */
 let gemeldetAusgerichtet = null;
@@ -194,7 +220,7 @@ function schleife() {
         setzeQuelle(v, v.videoWidth, v.videoHeight); eingerichtet = false;
         if (!bekannteForm) sucheEcken(true);
       }
-      if (rolle === 'kamera') { pruefeMarken(t); meldeAusrichtung(); }
+      if (rolle === 'kamera') { pruefeMarken(t); meldeAusrichtung(); pruefeRichtung(t); }
       if (!eckModus) verfolge(t);
       zeichneOben();
     }
@@ -564,23 +590,19 @@ async function besserLesen(auf, l) {
 async function lese(vonHand = false) {
   if (!quelle || rolle === 'start' || !filmt()) return;
   if (liest) { wartet = { vonHand: vonHand || !!wartet?.vonHand }; return; }
+  if (!vonHand && richtungOffen()) return;                          // erst das Bild aufrichten
   liest = true;
   let auf = null;
   try {
     if (!vonHand && vorab?.bereich === einst.bereich) { auf = vorab; vorab = null; } else { wirfVorab(); auf = nimmAuf(); }
-    let { a, c, sig } = auf;
+    const { a, c, sig } = auf;
     if (auf.verdeckt) { if (vonHand) melde('Dort steht die Analyse selbst. Beweg die Maus auf das, was gelesen werden soll.'); return; }
     if (B.istLeer(sig, !vonHand)) { if (vonHand) melde('An dieser Stelle steht kein Text.'); return; }   // spart mehrere Sekunden vergebliche Texterkennung
     if (!vonHand && B.unterschied(sig, letzteSignatur) < 2.2) return;      // steht schon da
     letzteSignatur = sig;
     const l = { id: zufall(8), zeit: Date.now(), bild: await alsJpeg(c), text: null, guete: 0, x: a.x, y: a.y, hand: vonHand };
     verteile(l);
-    let erg = await besserLesen(auf, l);
-    if (unlesbar(erg) && await richteNachSchrift()) {                       // Kamerabild lag quer zur Schrift: aufgerichtet noch einmal
-      const neu = nimmAuf(); erg = await erkenne(neu); scharf.gibZurueck(neu.bilder);
-      a = neu.a; Object.assign(l, { bild: await alsJpeg(neu.c), neuesBild: true, x: a.x, y: a.y });
-    }
-    const s = Math.max(auf.s, scharf.beste(performance.now()));
+    const erg = await besserLesen(auf, l), s = Math.max(auf.s, scharf.beste(performance.now()));
     // Nichts Sicheres gelesen und viel unschärfer als sonst: nicht an die KI, gleich noch einmal lesen
     if (!unlesbar(erg)) { guteSchaerfe.push(s); guteSchaerfe.splice(0, guteSchaerfe.length - 12); }
     else if (!vonHand && zuUnscharf(s, guteSchaerfe)) { l.unscharf = true; letzteSignatur = null; setTimeout(() => { if (letzte?.zustand === 'ruht') lese(); }, 1500); }
