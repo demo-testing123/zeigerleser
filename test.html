@@ -283,8 +283,8 @@ try {
 // --- Kurze Antwort: nur der Buchstabe
 { const rollen = [], aufwand = [], modell = [];
   for (const antwort of ['kurz', 'lang', undefined]) await frageHelfer({ lesung: { bild: new Uint8Array([1, 2, 3]), text: 'Frage 2' }, antwort, abruf: async (u, o) => { const d = JSON.parse(o.body); rollen.push(d.rolle); aufwand.push(d.aufwand); modell.push(d.modell); return new Response('{"fertig":"b"}\n'); } });
-  await frageHelfer({ lesung: { bild: new Uint8Array([1]), text: '' }, aufwand: 'high', modell: 'opus', abruf: async (u, o) => { const d = JSON.parse(o.body); aufwand.push(d.aufwand); modell.push(d.modell); return new Response('{"fertig":"b"}\n'); } });
-  pruefe('Claude am Laptop: normal Sonnet mit mittlerem Aufwand, zur zweiten Meinung Opus mit mehr', aufwand.join() === 'medium,medium,medium,high' && modell.join() === 'sonnet,sonnet,sonnet,opus', `${aufwand} | ${modell}`);
+  await frageHelfer({ lesung: { bild: new Uint8Array([1]), text: '' }, aufwand: 'xhigh', abruf: async (u, o) => { const d = JSON.parse(o.body); aufwand.push(d.aufwand); modell.push(d.modell); return new Response('{"fertig":"b"}\n'); } });
+  pruefe('Claude am Laptop: immer Opus, gründlich, zur zweiten Meinung noch länger', aufwand.join() === 'high,high,high,xhigh' && modell.join() === 'opus,opus,opus,opus', `${aufwand} | ${modell}`);
   pruefe('… zweite Meinung nur bei unsicheren Kurzantworten', unsicher('Frage 1: b\nFrage 12: d?') && unsicher('b?') && !unsicher('Frage 6: ?, Frage am Rand abgeschnitten') && !unsicher('Frage 1: b\nFrage 2: a, c'));
   pruefe('Prompt: Auswertungsseite liefert die Lösung, Haken werden verglichen', /\(Lösung\)/.test(rollen[0]) && /angekreuzt/.test(rollen[0]) && /\(Lösung\)/.test(rollen[1]));
   pruefe('Antwort der KI: voreingestellt je Frage nur Frage und Buchstabe, auf Wunsch mit Begründung', rollen[0].includes(ANTWORTEN.kurz) && rollen[1].includes(ANTWORTEN.lang) && rollen[2] === rollen[0] && /Beantworte jede Frage im Ausschnitt/.test(rollen[0]) && /„Frage 3: b“/.test(rollen[0]) && /jede in einer neuen Zeile/.test(rollen[1]) && rollen.every(r => /mehrere Antworten richtig/.test(r))); }
@@ -346,7 +346,8 @@ pruefe('Nichts oder unsicher erkannt: Die KI bekommt das Bild trotzdem und soll 
 
 // --- Text
 pruefe('Fragen werden erkannt', ['Welcher Planet ist der Sonne am nächsten?', '3. Berechne den Flächeninhalt', 'Frage 4: Nenne zwei Beispiele', 'What is the capital of France?'].every(enthaeltFrage));
-pruefe('Normaler Text ist keine Frage', ['Das Wetter wird morgen schön.', 'Willkommen auf der Startseite', 'Wasser kocht bei 100 Grad.'].every(t => !enthaeltFrage(t)));
+pruefe('Normaler Text ist keine Frage', ['Das Wetter wird morgen schön.', 'Willkommen auf der Startseite', 'Wasser kocht bei 100 Grad.', 'Fragestunde am Montag'].every(t => !enthaeltFrage(t)));
+pruefe('… eine Quiz-Nummer allein schon', enthaeltFrage('Frage 3\nFrage 4') && enthaeltFrage('Hinweis\nAufgabe 12') && !enthaeltFrage('Frage 3 von 20 beantwortet'));
 pruefe('Gleicher Text trotz Lesefehler', aehnlich('Wie viele Beine hat eine Spinne a) sechs b) acht', 'Wie viele Beine hat eine Spinnc a) sechs b) acht') > .7 && aehnlich('Wie viele Beine', 'Aus welchen Teilchen') < .2);
 pruefe('Krümel werden entfernt', saeubere(' |  \nHallo   Welt\n~ .\n') === 'Hallo Welt');
 pruefe('„c)“ bleibt „c)“', saeubere('a) Venus b) Merkur ¢) Mars') === 'a) Venus b) Merkur c) Mars' && saeubere('b) acht «c) zehn c¢) elf') === 'b) acht c) zehn c) elf');
@@ -368,7 +369,7 @@ try {
   const a = await frage({ schluessel: 'platzhalter', modell: 'claude-opus-5-5', lesung, beiText: t => zwischen.push(t), abruf });
   const r = rufe[0];
   pruefe('Claude: Antwort kommt stückweise an', a.text === 'b) Merkur' && zwischen[0] === 'b) ' && zwischen.length === 2);
-  pruefe('Claude: Bild vor Text, mittlerer Aufwand, Ausweichmodell', r.url.startsWith('https://api.anthropic.com/v1/messages') && r.leib.messages[0].content.map(c => c.type).join() === 'image,text' && r.leib.output_config.effort === 'medium' && r.leib.fallbacks === 'default' && r.kopf.get('anthropic-beta')?.includes('server-side-fallback'));
+  pruefe('Claude: Bild vor Text, hoher Aufwand, Ausweichmodell', r.url.startsWith('https://api.anthropic.com/v1/messages') && r.leib.messages[0].content.map(c => c.type).join() === 'image,text' && r.leib.output_config.effort === 'high' && r.leib.fallbacks === 'default' && r.kopf.get('anthropic-beta')?.includes('server-side-fallback'));
   pruefe('Claude: Kosten werden geschätzt', Math.abs(a.dollar - .008) < 1e-9, `${a.dollar} $`);
   await frage({ schluessel: 'platzhalter', modell: 'claude-haiku-5-5', lesung, eigene: 'Und warum?', abruf });
   const z = rufe[1].leib;

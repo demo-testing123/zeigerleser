@@ -75,8 +75,8 @@ export class Hinweis extends Error {}
 
 // --- Claude auf dem eigenen Rechner, über das kleine Programm im Ordner helfer ---
 const HELFER = 'http://127.0.0.1:8779';
-/** Wie lange Claude nachdenkt. Mehr bei einer zweiten Meinung, die dann auch Opus gibt. */
-const aufwandVon = a => ['low', 'medium', 'high', 'xhigh', 'max'].includes(a) ? a : 'medium';
+/** Wie lange Claude nachdenkt: normal gründlich, bei einer zweiten Meinung noch länger. */
+const aufwandVon = a => ['low', 'medium', 'high', 'xhigh', 'max'].includes(a) ? a : 'high';
 /** Kurzantwort mit „?“ wie „Frage 12: d?“: Dann lohnt eine zweite Meinung. Nicht bei „?, abgeschnitten“. */
 export const unsicher = (t = '') => t.split('\n').some(z => { const r = z.split(':').pop().trim(); return r.length > 1 && r.length <= 30 && r.endsWith('?') && !r.startsWith('?'); });
 const HELFER_FEHLER = {
@@ -85,11 +85,11 @@ const HELFER_FEHLER = {
 };
 /** Läuft der Helfer? Der Browser fragt beim ersten Mal, ob die Seite auf diesen Rechner zugreifen darf. */
 export const helferDa = (abruf = (...a) => fetch(...a)) => abruf(`${HELFER}/zustand`, { signal: AbortSignal.timeout(60000) }).then(r => r.json()).then(d => d.helfer === 1).catch(() => false);
-export async function frageHelfer({ lesung, antwort, eigene = '', bisher = '', aufwand, modell, beiText = () => {}, abruf = (...a) => fetch(...a) }) {
+export async function frageHelfer({ lesung, antwort, eigene = '', bisher = '', aufwand, beiText = () => {}, abruf = (...a) => fetch(...a) }) {
   let r;
   try {
     r = await abruf(`${HELFER}/frage`, { method: 'POST', signal: AbortSignal.timeout(100000), headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rolle: rolle(antwort), text: auftrag(lesung, eigene) + (bisher ? `\n\nDeine bisherige Antwort:\n${bisher.slice(-6000)}` : ''), bild: base64(lesung.bild), aufwand: aufwandVon(aufwand), modell: modell === 'opus' ? 'opus' : 'sonnet' }) });
+      body: JSON.stringify({ rolle: rolle(antwort), text: auftrag(lesung, eigene) + (bisher ? `\n\nDeine bisherige Antwort:\n${bisher.slice(-6000)}` : ''), bild: base64(lesung.bild), aufwand: aufwandVon(aufwand), modell: 'opus' }) });
   } catch { throw new Hinweis('Der Claude-Helfer am Laptop antwortet nicht. Läuft er noch?'); }
   if (!r.ok) throw new Hinweis(`Der Claude-Helfer am Laptop lehnt die Anfrage ab (${r.status}).`);
   const leser = r.body.pipeThrough(new TextDecoderStream()).getReader();
