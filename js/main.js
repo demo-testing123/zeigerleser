@@ -1,6 +1,7 @@
 import * as B from './bild.js';
 import { BewegungsFinder, FarbFinder, farbeTaugt } from './zeiger.js';
 import { bereite, lies, liesEntschaerft, enthaeltFrage, frageBei, fragezeilen, aehnlich, unlesbar, gleicheLesung, SCHRIFTPROBE, kleinsteSchrift, einrichtungsText } from './lesen.js';
+import { hoeheBei } from './zeilen.js';
 import { frage, frageHelfer, helferDa, auftrag, unsicher, MODELLE, ANTWORTEN, Hinweis } from './ki.js';
 import { Gedaechtnis } from './gedaechtnis.js';
 import { oeffne, verbinde, qrSvg, zufall } from './verbindung.js';
@@ -627,7 +628,7 @@ async function lese(vonHand = false) {
     // Nichts Sicheres gelesen und viel unschärfer als sonst: nicht an die KI, gleich noch einmal lesen
     if (!unlesbar(erg)) { guteSchaerfe.push(s); guteSchaerfe.splice(0, guteSchaerfe.length - 12); }
     else if (!vonHand && zuUnscharf(s, guteSchaerfe)) { l.unscharf = true; letzteSignatur = null; setTimeout(() => { if (letzte?.zustand === 'ruht') lese(); }, 1500); }
-    Object.assign(l, { text: erg.text, guete: erg.guete, frage: frageBei(erg.zeilen ?? [], a.y) });
+    Object.assign(l, { text: erg.text, guete: erg.guete, frage: frageBei(erg.zeilen ?? [], hoeheBei(erg.neigung, a.x, a.y)) });      // schräg gefilmt: der Maus entlang der Zeile folgen
     verteile(l);
   } catch (e) {
     console.error(e); melde('Das Lesen hat nicht geklappt. Internet prüfen und erneut versuchen.');

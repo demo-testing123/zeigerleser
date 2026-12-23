@@ -16,7 +16,7 @@ Ohne Einrichtung am Laptop geht es auch: auf dem Handy „Es filmt den anderen B
 
 **Wie schräg?** In der Simulation blieb normale Schrift (20 Pixel) mit einer 1080p-Kamera bis etwa 50° lesbar, mit 4K bis etwa 60° (0° = genau davor). Das gilt von der Seite wie von unten. Spiegelungen und blasse Bildschirme senken die Grenze.
 
-**Ohne Marken?** Sieht das Handy die vier Marken nicht, nimmt es das ganze Kamerabild. Das Handy liegt meist quer; mit Drehsperre kommt das Kamerabild dann hochkant. So ein Bild dreht die App sofort um 90°, in die Richtung, die der Lagesensor des Handys nahelegt (sonst nach rechts). Danach prüft die Texterkennung, ob es andersherum gehört oder doch ungedreht bleibt (Handy hochkant gehalten). Ein Bild, dessen Form schon passt, wird nie gedreht. Am Laptop steht dann bei „Handy“: „verbunden, ohne Marken“.
+**Ohne Marken?** Sieht das Handy die vier Marken nicht, nimmt es das ganze Kamerabild. Das Handy liegt meist quer; mit Drehsperre kommt das Kamerabild dann hochkant. So ein Bild dreht die App sofort um 90°, in die Richtung, die der Lagesensor des Handys nahelegt (sonst nach rechts). Danach prüft die Texterkennung, ob es andersherum gehört oder doch ungedreht bleibt (Handy hochkant gehalten). Ein Bild, dessen Form schon passt, wird nie gedreht. Am Laptop steht dann bei „Handy“: „verbunden, ohne Marken“. Liegt der Bildschirm schräg im Bild, folgt die Texterkennung jeder Zeile in ihrer eigenen Richtung und ordnet auch die Maus entlang der Zeile der richtigen Frage zu.
 
 **Schlecht gelesen?** Dunkle, verrauschte oder spiegelnde Bilder sind kein großes Problem, Unschärfe schon. Das Handy fest anlehnen und quer stellen, sodass der Bildschirm das Kamerabild möglichst füllt. Füllt er es nicht, zoomt die App beim Ausrichten selbst heran, wenn Handy und Browser das können. Von Hand geht es mit + und − im Kamerabild, mit zwei Fingern oder vom Einrichtungsbildschirm am Laptop aus. Chrome fragt dafür unter Umständen einmal, ob die Seite die Kamera „bewegen“ darf: erlauben. Unter den Einstellungen am Handy steht, wie groß das Kamerabild ist und ob sich zoomen lässt. Safari auf dem iPhone lässt keinen Zoom zu, dann das Handy näher stellen. Solange die Maus ruht, sammelt die App Bilder und liest das schärfste. Ist sie sich trotzdem unsicher, nimmt sie ein schärferes, sobald es eins gibt, oder rechnet aus bis zu vier Aufnahmen die Unschärfe heraus. Das hilft gegen Wackeln und kurzes Suchen des Autofokus, nicht gegen dauerhaft starke Unschärfe.
 
@@ -58,7 +58,7 @@ Danach `http://localhost:8778/` öffnen. `test.html` prüft Entzerrung, Zeigerve
 | `js/zeigerfrei.js` | Text unter dem Mauszeiger aus früheren Aufnahmen ergänzen |
 | `js/lesen.js` | Texterkennung wählen (PP-OCR, ersatzweise Tesseract), Fragen erkennen, Schriftprobe |
 | `js/leser-worker.js` | PP-OCR im Hintergrund: Zeilen finden und lesen, Unschärfe herausrechnen |
-| `js/zeilen.js` | gelesene Felder zu Zeilen zusammensetzen, Arbeit auf Prozesse verteilen |
+| `js/zeilen.js` | gelesene Felder zu Zeilen zusammensetzen, auch wenn sie schräg im Bild liegen, Arbeit auf Prozesse verteilen |
 | `js/kamera.js` | Autofokus und Zoom der Handykamera |
 | `js/scharf.js` | Hebt die schärfsten Kamerabilder der letzten Sekunde auf |
 | `js/ki.js` | Anfragen an Claude: über den Helfer oder die Claude-API |

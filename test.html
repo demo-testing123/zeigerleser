@@ -7,7 +7,7 @@ import { BewegungsFinder, FarbFinder, farbeTaugt } from './js/zeiger.js';
 import { Zeigerfrei } from './js/zeigerfrei.js';
 import { Schaerfste } from './js/scharf.js';
 import { Kamera, zoomZiel } from './js/kamera.js';
-import { verteileFelder } from './js/zeilen.js';
+import { verteileFelder, neigungAus, hoeheBei } from './js/zeilen.js';
 import { lies, liesEntschaerft, bereite, frageBei, enthaeltFrage, aehnlich, saeubere, kleinsteSchrift, einrichtungsText, unlesbar, gleicheLesung, SCHRIFTPROBE } from './js/lesen.js';
 import { frage, frageHelfer, auftrag, unsicher, ANTWORTEN } from './js/ki.js';
 import { Gedaechtnis, antwortZeilen } from './js/gedaechtnis.js';
@@ -278,6 +278,29 @@ try {
   pruefe('… alte, fremde und anderswo aufgenommene Bilder zählen nicht', !sammle([1, 1]).nimm(w.ecken, r, stelle, 9000).length && !sammle([1, 1]).nimm([...w.ecken], r, stelle, 200).length && !sammle([1, 1]).nimm(w.ecken, r, { ...stelle, x: .5 }, 200).length && !sammle([1, 1]).nimm(w.ecken, { ...r, v1: .9 }, stelle, 200).length);
   const matt = sammle([2, 2, 2, 2]).nimm(w.ecken, r, stelle, 300).map(schneide), b2 = await lies(matt[0]), t1 = performance.now(), b3 = await liesEntschaerft(matt);
   pruefe('Gleichmäßig unscharf: Entschärfen hilft', b3.guete > b2.guete + 3 && aehnlich(b3.text, sollKlein) > aehnlich(b2.text, sollKlein), `Güte ${b2.guete} → ${b3.guete}, ${(performance.now() - t1).toFixed(0)} ms: ${b3.text.replace(/\n/g, ' / ').slice(0, 110)}`);
+  // Ohne Marken wird nicht entzerrt: Der Bildschirm liegt schräg im Bild, links steiler als rechts
+  {
+    const seite = [['Frage 1', 60, 90], ['Welche Gase verursachen den Treibhauseffekt am stärksten?', 260, 90], ['a. Stickstoff und Sauerstoff sind die wichtigsten Treibhausgase.', 300, 150], ['b. Kohlendioxid und Methan halten die Wärme in der Atmosphäre.', 300, 184], ['c. Helium und Argon kommen in der Luft nur in Spuren vor.', 300, 218],
+      ['Frage 2', 60, 420], ['Wie heißt der größte Planet in unserem Sonnensystem?', 260, 420], ['a. Der Saturn hat die auffälligsten Ringe von allen.', 300, 480], ['b. Der Jupiter ist schwerer als alle anderen zusammen.', 300, 514], ['c. Die Venus dreht sich andersherum als die Erde.', 300, 548]];
+    const enge = 'In einem Versuch wird der Einfluss der Lichtmenge auf das Wachstum der Pflanzen untersucht. Was ist die unabhängige Größe?';
+    const blatt = B.leinwand(1600, 900), y = B.stift(blatt); y.fillStyle = '#fff'; y.fillRect(0, 0, 1600, 900); y.fillStyle = '#26302e'; y.font = '22px "Segoe UI", Roboto, sans-serif';
+    for (const [t, a, b] of seite) y.fillText(t, a, b);
+    y.save(); y.translate(260, 760); y.scale(.72, 1); y.fillText(enge, 0, 0); y.restore();
+    const ecken = [{ x: .05, y: .16 }, { x: .95, y: .02 }, { x: .99, y: .9 }, { x: .01, y: .94 }], bild = new Film(ecken, 2200, 1238, 1600, 900).nimm(blatt, { unschaerfe: .6 });
+    const c = B.leinwand(2200, 1238); B.stift(c).drawImage(bild, 0, 0);
+    const t = performance.now(), l = await lies(c, true), z = l.text.split('\n'), da = seite.filter(([t]) => t.length > 9).map(([t]) => z.findIndex(q => aehnlich(q.replace(/^Frage \d /, ''), t) > .8));
+    pruefe('Schräg im Bild: jede Zeile wird gelesen und steht für sich', da.every(i => i >= 0) && new Set(da).size === da.length, `${(performance.now() - t).toFixed(0)} ms, Güte ${l.guete}: ${da.join()} | ${l.text.replace(/\n/g, ' / ').slice(0, 160)}`);
+    pruefe('… die Fragenummer bleibt bei ihrer Frage', z.some(q => /^Frage 1 Welche Gase/.test(q)) && z.some(q => /^Frage 2 Wie heißt/.test(q)));
+    pruefe('… sehr enge Schrift wird ganz gelesen', z.some(q => aehnlich(q, enge) > .9), z.find(q => /Versuch|Lichtmenge|Pflanzen/.test(q)));
+    // Ort auf dem Blatt (Bildpunkte von 1600 × 900) im Kamerabild
+    const m = B.matrix(ecken), bei = (a, b) => { const o = B.punkt(m, a / 1600, b / 900); return frageBei(l.zeilen, hoeheBei(l.neigung, o.x, o.y)); };
+    pruefe('… die Maus ganz rechts gehört zur Frage derselben Zeile', /Gase/.test(bei(1540, 90)) && /Gase/.test(bei(1540, 330)) && /Planet/.test(bei(1540, 418)) && /Planet/.test(bei(60, 500)), [bei(1540, 90), bei(1540, 330), bei(1540, 418), bei(60, 500)].join(' | '));
+    const gerade = await lies(blatt, true);
+    pruefe('… gerade Bilder bleiben, wie sie sind', gerade.neigung === null && hoeheBei(null, .9, .4) === .4 && seite.filter(([t]) => t.length > 9).every(([t]) => gerade.text.split('\n').some(q => aehnlich(q.replace(/^Frage \d /, ''), t) > .8)), `Güte ${gerade.guete}`);
+    const f = Array.from({ length: 12 }, (_, i) => ({ x: 400 + i * 100, y: 100 + i * 80, w: Math.atan(-.08 + .03 * (i / 12)), lang: 600, hoch: 30 })), stoer = { x: 900, y: 500, w: .5, lang: 500, hoch: 30 };
+    const n1 = neigungAus(f, 2200, 1238), n2 = neigungAus([...f, stoer], 2200, 1238);
+    pruefe('… ein einzelner Ausreißer verbiegt die Neigung nicht', Math.abs(n1.a - n2.a) < .01 && neigungAus(f.slice(0, 2), 2200, 1238) === null, `${n1.a.toFixed(3)} / ${n2.a.toFixed(3)}`);
+  }
 } catch (e) { pruefe('Texterkennung', false, e.stack); }
 
 // --- Kurze Antwort: nur der Buchstabe

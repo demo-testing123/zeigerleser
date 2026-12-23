@@ -36,7 +36,7 @@ export async function liesEntschaerft(leinwaende) {
     return { ...brauchbar(r), bild: c };
   } catch (f) { console.warn('Entschärfen ging nicht:', f); return null; }
 }
-const brauchbar = r => ({ text: r.guete < 25 ? '' : saeubere(r.text), guete: r.guete, zeilen: r.guete < 25 ? [] : r.zeilen ?? [] });          // darunter ist es geratener Buchstabensalat
+const brauchbar = r => ({ text: r.guete < 25 ? '' : saeubere(r.text), guete: r.guete, zeilen: r.guete < 25 ? [] : r.zeilen ?? [], neigung: r.neigung ?? null });          // darunter ist es geratener Buchstabensalat
 
 /** Ein Hintergrundprozess. ruf(auftrag, mitgeben) liefert seine Antwort. */
 async function starteProzess(nurLesen, fortschritt = () => {}) {
@@ -71,7 +71,7 @@ async function ladePaddle(fortschritt) {
       const { felder } = await alle[0].ruf({ art: 'finden', bild: await createImageBitmap(c), ganz });
       const teile = verteileFelder(felder, alle.length);
       const gelesen = await Promise.all(teile.map(async (t, i) => t.length ? (await alle[i].ruf({ art: 'zeilen', bild: await createImageBitmap(c), felder: t })).felder : []));
-      return zusammen(gelesen.flat(), c.height);
+      return zusammen(gelesen.flat(), c.height, c.width);
     },
     entschaerft: async cs => { const bilder = await Promise.all(cs.map(c => createImageBitmap(c))); return alle[0].ruf({ art: 'entschaerft', bilder }, bilder); },
   };
